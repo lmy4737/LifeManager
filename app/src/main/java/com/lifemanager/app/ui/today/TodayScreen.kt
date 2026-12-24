@@ -2,19 +2,31 @@ package com.lifemanager.app.ui.today
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import com.lifemanager.app.ui.components.PlaceholderScreen
+import com.lifemanager.app.ui.components.BulletItem
+import com.lifemanager.app.ui.components.Footnote
+import com.lifemanager.app.ui.components.PageContainer
+import com.lifemanager.app.ui.components.PageHeader
+import com.lifemanager.app.ui.components.SectionCard
+import com.lifemanager.app.ui.components.TimeGreeting
 
 @Composable
-fun TodayScreen(modifier: Modifier = Modifier) {
-    PlaceholderScreen(
-        headline = "今日待办",
-        summary = "今天要做什么、做了没有，一页看完。",
-        plannedItems = listOf(
-            "添加 / 删除当天待办事项",
-            "勾选完成，记录完成时间",
-            "切换到昨天 / 明天查看",
-            "数据存本地数据库，关掉 App 也还在",
-        ),
-        modifier = modifier,
-    )
+fun TodayScreen(
+    timeFormat24h: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    PageContainer(modifier = modifier) {
+        // 首页问候语：跟随手机本地时间与 12/24 小时制设置变化
+        TimeGreeting(timeFormat24h = timeFormat24h)
+        PageHeader(
+            title = "今日待办",
+            subtitle = "今天要做什么、做了没有，一页看完。",
+        )
+        SectionCard(title = "下一轮对话计划实现") {
+            BulletItem("添加 / 删除当天待办事项")
+            BulletItem("勾选完成，记录完成时间")
+            BulletItem("切换到昨天 / 明天查看")
+            BulletItem("数据存本地数据库，关掉 App 也还在")
+        }
+        Footnote("当前为雏形骨架：页面入口已打通，功能尚未实现。")
+    }
 }

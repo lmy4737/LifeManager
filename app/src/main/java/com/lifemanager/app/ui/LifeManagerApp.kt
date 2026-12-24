@@ -15,6 +15,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,8 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.docs.DocsScreen
 import com.lifemanager.app.ui.fitness.FitnessScreen
+import com.lifemanager.app.ui.lock.LockScreen
 import com.lifemanager.app.ui.log.LogScreen
-import com.lifemanager.app.ui.settings.NavToggleItem
 import com.lifemanager.app.ui.settings.SettingsScreen
 import com.lifemanager.app.ui.today.TodayScreen
 import kotlinx.coroutines.launch
@@ -54,12 +55,37 @@ fun LifeManagerApp() {
     val context = LocalContext.current
     val repository = remember { SettingsRepository(context) }
     val scope = rememberCoroutineScope()
+
     val hiddenIds by repository.hiddenTabIds.collectAsState(initial = emptySet())
+    val timeFormat24h by repository.timeFormat24h.collectAsState(initial = true)
+    val lockEnabled by repository.appLockEnabled.collectAsState(initial = false)
+    val lockScope by repository.appLockScope.collectAsState(initial = SettingsRepository.SCOPE_ALL)
+    val pinHash by repository.appLockPinHash.collectAsState(initial = "")
+
+    var unlocked by rememberSaveable { mutableStateOf(false) }
 
     val visibleTabs = LifeTab.entries.filter { it == LifeTab.Settings || it.id !in hiddenIds }
     var currentTabId by rememberSaveable { mutableStateOf(LifeTab.Today.id) }
     // 当前 Tab 被隐藏时自动回落到第一个可见 Tab
     val currentTab = visibleTabs.firstOrNull { it.id == currentTabId } ?: visibleTabs.first()
+
+    val lockActive = lockEnabled && pinHash.isNotEmpty()
+    // 仅锁「记录」时，离开记录页就重新上锁
+    LaunchedEffect(currentTab, lockScope) {
+        if (lockScope == SettingsRepository.SCOPE_LOG_ONLY && currentTab != LifeTab.Log) {
+            unlocked = false
+        }
+    }
+    val needLock = lockActive && !unlocked &&
+        (lockScope == SettingsRepository.SCOPE_ALL || currentTab == LifeTab.Log)
+
+    if (needLock) {
+        LockScreen(
+            expectedPinHash = pinHash,
+            onUnlocked = { unlocked = true },
+        )
+        return
+    }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text(currentTab.title) }) },
@@ -78,16 +104,13 @@ fun LifeManagerApp() {
     ) { innerPadding ->
         val contentModifier = Modifier.padding(innerPadding)
         when (currentTab) {
-            LifeTab.Today -> TodayScreen(contentModifier)
+            LifeTab.Today -> TodayScreen(timeFormat24h = timeFormat24h, modifier = contentModifier)
             LifeTab.Fitness -> FitnessScreen(contentModifier)
             LifeTab.Docs -> DocsScreen(contentModifier)
             LifeTab.Log -> LogScreen(contentModifier)
             LifeTab.Settings -> SettingsScreen(
-                items = LifeTab.entries
-                    .filter { it != LifeTab.Settings }
-                    .map { tab ->
-                        NavToggleItem(id = tab.id, label = tab.title, visible = tab.id !in hiddenIds)
-                    },
+                repository = repository,
+                hiddenIds = hiddenIds,
                 onVisibleChange = { id, visible ->
                     scope.launch { repository.setTabHidden(id, hidden = !visible) }
                 },
