@@ -9,6 +9,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +24,7 @@ import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.BulletItem
 import com.lifemanager.app.ui.components.Footnote
+import com.lifemanager.app.ui.components.LocalGlassAlpha
 import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
 import com.lifemanager.app.ui.components.SectionCard
@@ -78,6 +81,13 @@ fun SettingsScreen(
 
     var showLicenseDialog by rememberSaveable { mutableStateOf(false) }
 
+    // 滑杆拖动时只改本地状态（实时预览、零磁盘写入），松手后才落盘，避免拖一下写几十次 DataStore 造成掉帧
+    var glassValue by remember { mutableStateOf(glassOpacity) }
+    var draggingGlass by remember { mutableStateOf(false) }
+    LaunchedEffect(glassOpacity) {
+        if (!draggingGlass) glassValue = glassOpacity
+    }
+
     val versionName = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
@@ -125,6 +135,8 @@ fun SettingsScreen(
         }
     }
 
+    // 在设置页内实时预览滑杆的玻璃不透明度，不必等落盘
+    CompositionLocalProvider(LocalGlassAlpha provides glassValue) {
     SubPageScaffold(title = "设置", onBack = onBack, modifier = modifier) { innerPadding ->
         PageContainer(modifier = Modifier.padding(innerPadding)) {
             PageHeader(
@@ -158,11 +170,16 @@ fun SettingsScreen(
             SectionCard(title = "液态玻璃") {
                 SliderRow(
                     label = "玻璃不透明度",
-                    value = glassOpacity,
+                    value = glassValue,
                     valueRange = SettingsRepository.GLASS_OPACITY_MIN..SettingsRepository.GLASS_OPACITY_MAX,
-                    valueText = "${(glassOpacity * 100).roundToInt()}%",
+                    valueText = "${(glassValue * 100).roundToInt()}%",
                     onValueChange = { value ->
-                        scope.launch { repository.setGlassOpacity(value) }
+                        draggingGlass = true
+                        glassValue = value
+                    },
+                    onValueChangeFinished = {
+                        draggingGlass = false
+                        scope.launch { repository.setGlassOpacity(glassValue) }
                     },
                 )
             }
@@ -209,6 +226,7 @@ fun SettingsScreen(
             AppButton(text = "查看开源许可", onClick = { showLicenseDialog = true })
         }
     }
+    }
 
     if (showLicenseDialog) {
         AlertDialog(
@@ -224,19 +242,21 @@ fun SettingsScreen(
     }
 }
 
+/** 四个模块的 id 与名称（顶层常量，避免每次重组重新分配） */
+private val MODULE_TOGGLES = listOf(
+    "today" to "今日待办",
+    "fitness" to "健身记录",
+    "docs" to "我的文档",
+    "log" to "私密记录",
+)
+
 /** 四个模块的显隐开关 */
 @Composable
 private fun LifeTabSettingsItems(
     hiddenIds: Set<String>,
     onVisibleChange: (String, Boolean) -> Unit,
 ) {
-    val modules = listOf(
-        "today" to "今日待办",
-        "fitness" to "健身记录",
-        "docs" to "我的文档",
-        "log" to "私密记录",
-    )
-    modules.forEach { (id, label) ->
+    MODULE_TOGGLES.forEach { (id, label) ->
         ToggleRow(
             label = label,
             checked = id !in hiddenIds,

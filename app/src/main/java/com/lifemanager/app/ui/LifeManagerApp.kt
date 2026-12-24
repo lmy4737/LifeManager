@@ -1,14 +1,9 @@
 package com.lifemanager.app.ui
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
@@ -21,12 +16,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppBackground
@@ -73,9 +70,12 @@ private val ALL_NAV_ITEMS = listOf(
 )
 private val SETTINGS_ID = "settings"
 
-/** 页面切换动画时长（毫秒） */
-private const val TRANSITION_MS = 340
-private const val FADE_MS = 240
+/** 页面切换动画时长（毫秒）与缓动：起步快、收尾柔（Material 强调减速曲线），观感更跟手 */
+private const val TRANSITION_MS = 300
+private val TransitionEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/** 动画里旧页面退场时向左/右偏移的比例（只退一小段，制造层次感） */
+private const val EXIT_SHIFT_FRACTION = 0.25f
 
 @Composable
 fun LifeManagerApp() {
@@ -90,59 +90,157 @@ fun LifeManagerApp() {
     )
 
     var route by rememberSaveable { mutableStateOf(ROUTE_HOME) }
+    var outgoingRoute by remember { mutableStateOf<String?>(null) }
+    var movingForward by remember { mutableStateOf(true) }
+    // 0 = 刚开始切换，1 = 已停稳。只在 graphicsLayer 里读取，动画全程不触发重组/重新布局，只更新合成层
+    val transition = remember { Animatable(1f) }
 
-    val navItems = ALL_NAV_ITEMS.filter { it.id == SETTINGS_ID || it.id !in hiddenIds }
+    val navItems = remember(hiddenIds) {
+        ALL_NAV_ITEMS.filter { it.id == SETTINGS_ID || it.id !in hiddenIds }
+    }
+
+    // 统一的页面跳转入口：先同步把进度归零并换页，再驱动动画；动画进行中忽略重复点击
+    val navigate: (String) -> Unit = { target ->
+        if (target != route && transition.value >= 1f) {
+            scope.launch {
+                transition.snapTo(0f)
+                movingForward = routeDepth(target) > routeDepth(route)
+                outgoingRoute = route
+                route = target
+                transition.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(TRANSITION_MS, easing = TransitionEasing),
+                )
+                outgoingRoute = null
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AppBackground()
 
         CompositionLocalProvider(LocalGlassAlpha provides glassOpacity) {
-            AnimatedContent(
-                targetState = route,
-                transitionSpec = {
-                    val forward = routeDepth(targetState) > routeDepth(initialState)
-                    if (forward) {
-                        // 打开子界面：新页面从右侧整页滑入，旧页面轻微左移淡出
-                        (slideInHorizontally(
-                            animationSpec = tween(TRANSITION_MS, easing = FastOutSlowInEasing),
-                        ) { fullWidth -> fullWidth } + fadeIn(tween(FADE_MS))) togetherWith
-                            (slideOutHorizontally(
-                                animationSpec = tween(TRANSITION_MS, easing = FastOutSlowInEasing),
-                            ) { fullWidth -> -fullWidth / 4 } + fadeOut(tween(FADE_MS)))
-                    } else {
-                        // 关闭子界面：当前页面向右滑出，下层页面从左侧轻微回位
-                        (slideInHorizontally(
-                            animationSpec = tween(TRANSITION_MS, easing = FastOutSlowInEasing),
-                        ) { fullWidth -> -fullWidth / 4 } + fadeIn(tween(FADE_MS))) togetherWith
-                            (slideOutHorizontally(
-                                animationSpec = tween(TRANSITION_MS, easing = FastOutSlowInEasing),
-                            ) { fullWidth -> fullWidth } + fadeOut(tween(FADE_MS)))
-                    }.using(SizeTransform(clip = false))
-                },
-                label = "route",
-            ) { currentRoute ->
-                when (currentRoute) {
-                    ROUTE_HOME -> HomeScreen(
-                        timeFormat24h = timeFormat24h,
-                        items = navItems,
-                        onOpen = { id -> route = id },
-                    )
-                    ROUTE_TODAY -> TodayScreen(onBack = { route = ROUTE_HOME })
-                    ROUTE_FITNESS -> FitnessScreen(onBack = { route = ROUTE_HOME })
-                    ROUTE_DOCS -> DocsScreen(onBack = { route = ROUTE_HOME })
-                    ROUTE_LOG -> LogScreen(onBack = { route = ROUTE_HOME })
-                    ROUTE_SETTINGS -> SettingsScreen(
+            val current = route
+            val outgoing = outgoingRoute
+
+            // 旧页面在下层，新页面在上层
+            if (outgoing != null) {
+                key(outgoing) {
+                    ScreenLayer(
+                        transition = transition,
+                        entering = false,
+                        forward = movingForward,
+                    ) {
+                        RouteContent(
+                            route = outgoing,
+                            repository = repository,
+                            hiddenIds = hiddenIds,
+                            timeFormat24h = timeFormat24h,
+                            navItems = navItems,
+                            onNavigate = navigate,
+                            onToggleTab = { id, visible ->
+                                scope.launch { repository.setTabHidden(id, hidden = !visible) }
+                            },
+                        )
+                    }
+                }
+            }
+            key(current) {
+                ScreenLayer(
+                    transition = transition,
+                    entering = true,
+                    forward = movingForward,
+                ) {
+                    RouteContent(
+                        route = current,
                         repository = repository,
                         hiddenIds = hiddenIds,
-                        onVisibleChange = { id, visible ->
+                        timeFormat24h = timeFormat24h,
+                        navItems = navItems,
+                        onNavigate = navigate,
+                        onToggleTab = { id, visible ->
                             scope.launch { repository.setTabHidden(id, hidden = !visible) }
                         },
-                        onOpenTutorial = { route = ROUTE_TUTORIAL },
-                        onBack = { route = ROUTE_HOME },
                     )
-                    ROUTE_TUTORIAL -> BackupTutorialScreen(onBack = { route = ROUTE_SETTINGS })
                 }
             }
         }
+    }
+}
+
+/**
+ * 一张整页的合成层：位移/透明度全部在 graphicsLayer 里按动画进度计算，
+ * 只改渲染层的 translationX/alpha，不触发 measure/layout，也不重绘页面内容（整页作为纹理平移），
+ * 因此在 90/120Hz 高刷屏上也能保持满帧。
+ */
+@Composable
+private fun ScreenLayer(
+    transition: Animatable<Float, AnimationVector1D>,
+    entering: Boolean,
+    forward: Boolean,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = transition.value
+                val fullWidth = size.width
+                when {
+                    // 前进：新页从右侧整页滑入
+                    forward && entering -> {
+                        translationX = (1f - p) * fullWidth
+                        alpha = 1f
+                    }
+                    // 前进：旧页轻微左移并淡出
+                    forward && !entering -> {
+                        translationX = -EXIT_SHIFT_FRACTION * p * fullWidth
+                        alpha = 1f - p
+                    }
+                    // 返回：下层页从左下方向右回位并淡入
+                    !forward && entering -> {
+                        translationX = -EXIT_SHIFT_FRACTION * (1f - p) * fullWidth
+                        alpha = p
+                    }
+                    // 返回：当前页向右整页滑出并淡出
+                    else -> {
+                        translationX = p * fullWidth
+                        alpha = 1f - p
+                    }
+                }
+            },
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun RouteContent(
+    route: String,
+    repository: SettingsRepository,
+    hiddenIds: Set<String>,
+    timeFormat24h: Boolean,
+    navItems: List<HomeNavItem>,
+    onNavigate: (String) -> Unit,
+    onToggleTab: (String, Boolean) -> Unit,
+) {
+    when (route) {
+        ROUTE_HOME -> HomeScreen(
+            timeFormat24h = timeFormat24h,
+            items = navItems,
+            onOpen = onNavigate,
+        )
+        ROUTE_TODAY -> TodayScreen(onBack = { onNavigate(ROUTE_HOME) })
+        ROUTE_FITNESS -> FitnessScreen(onBack = { onNavigate(ROUTE_HOME) })
+        ROUTE_DOCS -> DocsScreen(onBack = { onNavigate(ROUTE_HOME) })
+        ROUTE_LOG -> LogScreen(onBack = { onNavigate(ROUTE_HOME) })
+        ROUTE_SETTINGS -> SettingsScreen(
+            repository = repository,
+            hiddenIds = hiddenIds,
+            onVisibleChange = onToggleTab,
+            onOpenTutorial = { onNavigate(ROUTE_TUTORIAL) },
+            onBack = { onNavigate(ROUTE_HOME) },
+        )
+        ROUTE_TUTORIAL -> BackupTutorialScreen(onBack = { onNavigate(ROUTE_SETTINGS) })
     }
 }

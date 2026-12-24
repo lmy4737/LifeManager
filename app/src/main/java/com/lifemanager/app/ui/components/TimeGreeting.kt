@@ -23,8 +23,10 @@ fun TimeGreeting(
 ) {
     val now by produceState(initialValue = LocalTime.now()) {
         while (true) {
-            value = LocalTime.now()
             delay(15_000)
+            // 文案只跟小时有关：只有跨小时才更新状态，平时不触发重组
+            val latest = LocalTime.now()
+            if (latest.hour != value.hour) value = latest
         }
     }
     val hour = now.hour

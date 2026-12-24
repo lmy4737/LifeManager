@@ -1,18 +1,20 @@
 package com.lifemanager.app.ui.components
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.lifemanager.app.ui.theme.Dimens
 import com.lifemanager.app.ui.theme.LocalGlassTokens
 
@@ -20,6 +22,9 @@ import com.lifemanager.app.ui.theme.LocalGlassTokens
  * 圆角液态玻璃（纯 Compose 绘制，不依赖任何第三方模糊库、不使用 RenderEffect/GraphicsLayer）：
  * 半透明渐变染色 + 玻璃边缘高光描边。背景是柔和的灰阶光斑，所以无需实时模糊也能显出通透的层次，
  * 并且在任何 Android 版本 / 模拟器 / 真机上都不会因 GPU 模糊路径闪退。
+ *
+ * 性能：所有渐变/描边都在 drawWithCache 里构建一次（只在尺寸或透明度变化时重建），
+ * 一层玻璃只有一次绘制记录（填充 + 高光 + 描边合并为同一层），避免每帧重复分配 Brush/Path。
  */
 
 /** 玻璃不透明度（0~1），由设置里的滑杆控制，所有玻璃组件共用 */
@@ -36,24 +41,28 @@ fun Modifier.liquidGlass(
 ): Modifier {
     val tokens = LocalGlassTokens.current
     val alpha = (LocalGlassAlpha.current * alphaScale).coerceIn(0f, 1f)
-    val fill = Brush.verticalGradient(
-        colors = listOf(
-            tokens.tint.copy(alpha = (alpha * 1.1f).coerceAtMost(1f)),
-            tokens.tint.copy(alpha = alpha),
-            tokens.tint.copy(alpha = (alpha * 0.86f).coerceAtLeast(0f)),
-        ),
-    )
-    val rim = Brush.linearGradient(listOf(tokens.rimStart, tokens.rimEnd))
     return this
         .clip(shape)
-        .background(fill, shape)
-        .background(
-            Brush.linearGradient(
+        .drawWithCache {
+            val fill = Brush.verticalGradient(
+                colors = listOf(
+                    tokens.tint.copy(alpha = (alpha * 1.1f).coerceAtMost(1f)),
+                    tokens.tint.copy(alpha = alpha),
+                    tokens.tint.copy(alpha = (alpha * 0.86f).coerceAtLeast(0f)),
+                ),
+            )
+            val sheen = Brush.linearGradient(
                 colors = listOf(tokens.glassSheen, Color.Transparent, Color.Transparent),
-            ),
-            shape,
-        )
-        .border(Dimens.glassBorderWidth, rim, shape)
+            )
+            val rim = Brush.linearGradient(listOf(tokens.rimStart, tokens.rimEnd))
+            val outline = shape.createOutline(size, layoutDirection, this).toPath()
+            val stroke = Stroke(width = Dimens.glassBorderWidth.toPx())
+            onDrawBehind {
+                drawRect(brush = fill)
+                drawRect(brush = sheen)
+                drawPath(path = outline, brush = rim, style = stroke)
+            }
+        }
 }
 
 /**
@@ -67,74 +76,84 @@ fun Modifier.frostedGlass(
 ): Modifier {
     val tokens = LocalGlassTokens.current
     val alpha = (LocalGlassAlpha.current * alphaScale).coerceIn(0f, 1f)
-    val fill = Brush.verticalGradient(
-        colors = listOf(
-            tokens.tint.copy(alpha = (alpha * 1.08f).coerceAtMost(1f)),
-            tokens.tint.copy(alpha = (alpha * 0.9f).coerceAtLeast(0f)),
-        ),
-    )
-    val rim = Brush.linearGradient(listOf(tokens.rimStart, tokens.rimEnd))
     return this
         .clip(shape)
-        .background(fill, shape)
-        .border(Dimens.glassBorderWidth, rim, shape)
+        .drawWithCache {
+            val fill = Brush.verticalGradient(
+                colors = listOf(
+                    tokens.tint.copy(alpha = (alpha * 1.08f).coerceAtMost(1f)),
+                    tokens.tint.copy(alpha = (alpha * 0.9f).coerceAtLeast(0f)),
+                ),
+            )
+            val rim = Brush.linearGradient(listOf(tokens.rimStart, tokens.rimEnd))
+            val outline = shape.createOutline(size, layoutDirection, this).toPath()
+            val stroke = Stroke(width = Dimens.glassBorderWidth.toPx())
+            onDrawBehind {
+                drawRect(brush = fill)
+                drawPath(path = outline, brush = rim, style = stroke)
+            }
+        }
 }
 
 /**
- * 全局背景：纯白 / 纯黑底 + 几团柔和灰阶光斑 + 斜向高光。
+ * 全局背景：纯白 / 纯黑底 + 三团柔和灰阶光斑 + 斜向高光。
  * 光斑让半透明玻璃有层次感；只使用黑白灰，保持纯黑白主题。
+ * 整个背景只画一次（drawWithCache 缓存全部渐变），不参与页面切换动画，切换时不重绘。
  */
 @Composable
 fun AppBackground(modifier: Modifier = Modifier) {
     val tokens = LocalGlassTokens.current
     val baseColor = MaterialTheme.colorScheme.background
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        drawRect(color = baseColor)
+    Spacer(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
 
-        val radiusA = w * 0.9f
-        val centerA = Offset(w * 0.05f, h * 0.08f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tokens.ambientA, Color.Transparent),
-                center = centerA,
-                radius = radiusA,
-            ),
-            radius = radiusA,
-            center = centerA,
-        )
+                val radiusA = w * 0.9f
+                val centerA = Offset(w * 0.05f, h * 0.08f)
+                val brushA = Brush.radialGradient(
+                    colors = listOf(tokens.ambientA, Color.Transparent),
+                    center = centerA,
+                    radius = radiusA,
+                )
 
-        val radiusB = w * 0.8f
-        val centerB = Offset(w * 0.95f, h * 0.55f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tokens.ambientB, Color.Transparent),
-                center = centerB,
-                radius = radiusB,
-            ),
-            radius = radiusB,
-            center = centerB,
-        )
+                val radiusB = w * 0.8f
+                val centerB = Offset(w * 0.95f, h * 0.55f)
+                val brushB = Brush.radialGradient(
+                    colors = listOf(tokens.ambientB, Color.Transparent),
+                    center = centerB,
+                    radius = radiusB,
+                )
 
-        val radiusC = w * 0.9f
-        val centerC = Offset(w * 0.25f, h * 0.98f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tokens.ambientC, Color.Transparent),
-                center = centerC,
-                radius = radiusC,
-            ),
-            radius = radiusC,
-            center = centerC,
-        )
+                val radiusC = w * 0.9f
+                val centerC = Offset(w * 0.25f, h * 0.98f)
+                val brushC = Brush.radialGradient(
+                    colors = listOf(tokens.ambientC, Color.Transparent),
+                    center = centerC,
+                    radius = radiusC,
+                )
 
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(Color.Transparent, tokens.sheen, Color.Transparent),
-                start = Offset(0f, h * 0.1f),
-                end = Offset(w, h * 0.9f),
-            ),
-        )
-    }
+                val sheenBrush = Brush.linearGradient(
+                    colors = listOf(Color.Transparent, tokens.sheen, Color.Transparent),
+                    start = Offset(0f, h * 0.1f),
+                    end = Offset(w, h * 0.9f),
+                )
+
+                onDrawBehind {
+                    drawRect(color = baseColor)
+                    drawCircle(brush = brushA, radius = radiusA, center = centerA)
+                    drawCircle(brush = brushB, radius = radiusB, center = centerB)
+                    drawCircle(brush = brushC, radius = radiusC, center = centerC)
+                    drawRect(brush = sheenBrush)
+                }
+            },
+    )
+}
+/** Outline -> Path：缓存一次，用来一次性画完玻璃的填充与描边 */
+private fun Outline.toPath(): Path = when (this) {
+    is Outline.Rounded -> Path().apply { addRoundRect(roundRect) }
+    is Outline.Rectangle -> Path().apply { addRect(rect) }
+    is Outline.Generic -> path
 }
