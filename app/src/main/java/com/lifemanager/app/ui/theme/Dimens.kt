@@ -1,0 +1,30 @@
+package com.lifemanager.app.ui.theme
+
+import androidx.compose.ui.unit.dp
+
+/**
+ * 全局尺寸令牌：间距 / 圆角 / 组件高度。
+ * 约定：页面与组件里不直接写 dp 数字，统一引用这里；需要新尺寸先在这里加。
+ */
+object Dimens {
+    /** 页面左右/上下边距 */
+    val screenHorizontal = 20.dp
+    val screenVertical = 16.dp
+
+    /** 间距阶梯：4 / 8 / 12 / 16 / 24 */
+    val gapXs = 4.dp
+    val gapSm = 8.dp
+    val gapMd = 12.dp
+    val gapLg = 16.dp
+    val gapXl = 24.dp
+
+    /** 卡片 */
+    val cardPadding = 16.dp
+    val cardCorner = 16.dp
+    val itemCorner = 12.dp
+
+    /** 按钮 / 图标 */
+    val buttonHeight = 48.dp
+    val iconSize = 24.dp
+    val emptyIconSize = 48.dp
+}
