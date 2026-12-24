@@ -30,5 +30,4 @@
 
 ## 开源许可
 
-- 代码：[MIT License](LICENSE)
-- 首页问候语字体：科黑体（KeHeiTi），协议为 IPA Font License v1.0，全文见 [`licenses/KeHeiTi-授权协议.txt`](licenses/KeHeiTi-授权协议.txt)
+[MIT License](LICENSE)

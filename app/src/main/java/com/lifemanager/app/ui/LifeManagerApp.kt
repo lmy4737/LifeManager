@@ -2,8 +2,8 @@ package com.lifemanager.app.ui
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
@@ -28,27 +28,33 @@ import androidx.compose.ui.platform.LocalContext
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.docs.DocsScreen
 import com.lifemanager.app.ui.fitness.FitnessScreen
+import com.lifemanager.app.ui.home.HomeScreen
 import com.lifemanager.app.ui.log.LogScreen
 import com.lifemanager.app.ui.settings.BackupTutorialScreen
 import com.lifemanager.app.ui.settings.SettingsScreen
 import com.lifemanager.app.ui.today.TodayScreen
 import kotlinx.coroutines.launch
 
-/** 底部导航的 Tab：前四个模块可在设置里隐藏，「设置」永远显示 */
+/**
+ * 底部导航的 Tab：首页（母界面）永远在第一位且不可隐藏；
+ * 健身 / 文档 / 记录 可在设置里隐藏；「设置」永远显示。
+ * 今日待办不是 Tab，是从首页点问候语进入的子界面。
+ */
 private enum class LifeTab(
     val id: String,
     val label: String,
     val title: String,
     val icon: ImageVector,
 ) {
-    Today("today", "今日", "今日待办", Icons.Filled.CheckCircle),
+    Home("home", "首页", "人生管理器", Icons.Filled.Home),
     Fitness("fitness", "健身", "健身记录", Icons.Filled.Favorite),
     Docs("docs", "文档", "我的文档", Icons.Filled.List),
     Log("log", "记录", "私密记录", Icons.Filled.Lock),
     Settings("settings", "设置", "设置", Icons.Filled.Settings),
 }
 
-/** 全屏子界面：非 Tab 的二级页面（自带左上角返回箭头），新子界面往这里加成新分支即可 */
+/** 全屏子界面（自带左上角返回箭头）；新子界面往这里加成新常量即可 */
+private const val SUBPAGE_TODAY = "today_todo"
 private const val SUBPAGE_BACKUP_TUTORIAL = "backup_tutorial"
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,21 +67,34 @@ fun LifeManagerApp() {
     val hiddenIds by repository.hiddenTabIds.collectAsState(initial = emptySet())
     val timeFormat24h by repository.timeFormat24h.collectAsState(initial = true)
 
-    // 当前打开的全屏子界面；null = 一级 Tab 页面
+    // 当前打开的全屏子界面；null = 一级页面（母界面 / 各 Tab）
     var subPage by rememberSaveable { mutableStateOf<String?>(null) }
 
-    if (subPage == SUBPAGE_BACKUP_TUTORIAL) {
-        BackupTutorialScreen(onBack = { subPage = null })
-        return
+    when (subPage) {
+        SUBPAGE_TODAY -> {
+            TodayScreen(onBack = { subPage = null })
+            return
+        }
+        SUBPAGE_BACKUP_TUTORIAL -> {
+            BackupTutorialScreen(onBack = { subPage = null })
+            return
+        }
     }
 
-    val visibleTabs = LifeTab.entries.filter { it == LifeTab.Settings || it.id !in hiddenIds }
-    var currentTabId by rememberSaveable { mutableStateOf(LifeTab.Today.id) }
-    // 当前 Tab 被隐藏时自动回落到第一个可见 Tab
+    val visibleTabs = LifeTab.entries.filter {
+        it == LifeTab.Home || it == LifeTab.Settings || it.id !in hiddenIds
+    }
+    var currentTabId by rememberSaveable { mutableStateOf(LifeTab.Home.id) }
+    // 当前 Tab 被隐藏时自动回落到第一个可见 Tab（首页）
     val currentTab = visibleTabs.firstOrNull { it.id == currentTabId } ?: visibleTabs.first()
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text(currentTab.title) }) },
+        topBar = {
+            // 母界面不要顶栏，整页只有居中的问候语
+            if (currentTab != LifeTab.Home) {
+                TopAppBar(title = { Text(currentTab.title) })
+            }
+        },
         bottomBar = {
             NavigationBar {
                 visibleTabs.forEach { item ->
@@ -91,7 +110,12 @@ fun LifeManagerApp() {
     ) { innerPadding ->
         val contentModifier = Modifier.padding(innerPadding)
         when (currentTab) {
-            LifeTab.Today -> TodayScreen(timeFormat24h = timeFormat24h, modifier = contentModifier)
+            LifeTab.Home -> HomeScreen(
+                timeFormat24h = timeFormat24h,
+                // 「今日待办」被隐藏时，点问候语不进入
+                onOpenToday = { if ("today" !in hiddenIds) subPage = SUBPAGE_TODAY },
+                modifier = contentModifier,
+            )
             LifeTab.Fitness -> FitnessScreen(contentModifier)
             LifeTab.Docs -> DocsScreen(contentModifier)
             LifeTab.Log -> LogScreen(contentModifier)
