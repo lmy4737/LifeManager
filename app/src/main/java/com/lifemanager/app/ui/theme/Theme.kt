@@ -7,6 +7,9 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -60,11 +63,49 @@ private val DarkColors = darkColorScheme(
     surfaceContainerHighest = Color(0xFF1E1E1E),
 )
 
-// ===== 形状（圆角唯一来源） =====
+// ===== 圆角液态玻璃令牌（唯一来源：改玻璃质感只改这里） =====
+@Immutable
+data class GlassTokens(
+    /** 玻璃底色（实际透明度 = 本色的 alpha × 设置里的不透明度） */
+    val tint: Color,
+    /** 玻璃边缘高光 / 暗边（模拟玻璃厚度） */
+    val rimStart: Color,
+    val rimEnd: Color,
+    /** 背景里的柔和光斑，让玻璃有东西可以折射、模糊 */
+    val ambientA: Color,
+    val ambientB: Color,
+    val ambientC: Color,
+    /** 斜向高光 */
+    val sheen: Color,
+)
+
+private val LightGlassTokens = GlassTokens(
+    tint = Color(0xFFFFFFFF),
+    rimStart = Color(0xFFFFFFFF),
+    rimEnd = Color(0xFFBFBFBF),
+    ambientA = Color(0xFFD5D5D5),
+    ambientB = Color(0xFFE8E8E8),
+    ambientC = Color(0xFFCBCBCB),
+    sheen = Color(0x14FFFFFF),
+)
+
+private val DarkGlassTokens = GlassTokens(
+    tint = Color(0xFF1B1B1B),
+    rimStart = Color(0x80FFFFFF),
+    rimEnd = Color(0x1AFFFFFF),
+    ambientA = Color(0xFF343434),
+    ambientB = Color(0xFF1F1F1F),
+    ambientC = Color(0xFF2B2B2B),
+    sheen = Color(0x14FFFFFF),
+)
+
+val LocalGlassTokens = staticCompositionLocalOf { LightGlassTokens }
+
+// ===== 形状（圆角唯一来源：整体偏大圆角，贴合液态玻璃） =====
 private val AppShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
 )
 
 @Composable
@@ -76,6 +117,10 @@ fun LifeManagerTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
         typography = AppTypography,
         shapes = AppShapes,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(
+            LocalGlassTokens provides if (darkTheme) DarkGlassTokens else LightGlassTokens,
+            content = content,
+        )
+    }
 }

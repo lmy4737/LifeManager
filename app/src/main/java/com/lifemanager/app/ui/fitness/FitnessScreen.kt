@@ -5,7 +5,10 @@ import androidx.compose.ui.Modifier
 import com.lifemanager.app.ui.components.PlaceholderScreen
 
 @Composable
-fun FitnessScreen(modifier: Modifier = Modifier) {
+fun FitnessScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     PlaceholderScreen(
         headline = "健身记录",
         summary = "今天练了什么、用什么重量，按动作留档。",
@@ -15,6 +18,7 @@ fun FitnessScreen(modifier: Modifier = Modifier) {
             "查看每个动作的上次成绩与历史最佳",
             "按日期回顾训练记录",
         ),
+        onBack = onBack,
         modifier = modifier,
     )
 }

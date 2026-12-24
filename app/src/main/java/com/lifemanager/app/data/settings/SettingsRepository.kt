@@ -3,6 +3,7 @@ package com.lifemanager.app.data.settings
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,10 +28,11 @@ class SettingsRepository(context: Context) {
     private val hiddenTabsKey = stringSetPreferencesKey("hidden_tabs")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val timeFormat24hKey = booleanPreferencesKey("time_format_24h")
+    private val glassOpacityKey = floatPreferencesKey("glass_opacity")
 
     private val dataFlow = appContext.settingsDataStore.data
 
-    /** 被用户隐藏的 Tab id 集合（空 = 全部显示）。隐藏不改任何数据。 */
+    /** 被用户隐藏的模块 id 集合（空 = 全部显示）。隐藏不改任何数据。 */
     val hiddenTabIds: Flow<Set<String>> = dataFlow.map { it[hiddenTabsKey] ?: emptySet() }
 
     /** 主题：THEME_LIGHT（纯白）/ THEME_DARK（纯黑） */
@@ -38,6 +40,11 @@ class SettingsRepository(context: Context) {
 
     /** 是否 24 小时制（false = 上午/下午 + 12 小时数字） */
     val timeFormat24h: Flow<Boolean> = dataFlow.map { it[timeFormat24hKey] ?: true }
+
+    /** 液态玻璃不透明度：0.2 ~ 0.95，默认 0.55（越大越接近实心） */
+    val glassOpacity: Flow<Float> = dataFlow.map { prefs ->
+        (prefs[glassOpacityKey] ?: DEFAULT_GLASS_OPACITY).coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+    }
 
     suspend fun setTabHidden(tabId: String, hidden: Boolean) {
         appContext.settingsDataStore.edit { prefs ->
@@ -54,6 +61,12 @@ class SettingsRepository(context: Context) {
         appContext.settingsDataStore.edit { it[timeFormat24hKey] = use24h }
     }
 
+    suspend fun setGlassOpacity(opacity: Float) {
+        appContext.settingsDataStore.edit {
+            it[glassOpacityKey] = opacity.coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        }
+    }
+
     // ===== 备份导出 / 恢复 =====
 
     /** 生成备份 JSON 字符串。schemaVersion = 1 */
@@ -68,9 +81,10 @@ class SettingsRepository(context: Context) {
         settings.put("hiddenTabs", JSONArray(prefs[hiddenTabsKey] ?: emptySet<String>()))
         settings.put("themeMode", prefs[themeModeKey] ?: THEME_LIGHT)
         settings.put("timeFormat24h", prefs[timeFormat24hKey] ?: true)
+        settings.put("glassOpacity", (prefs[glassOpacityKey] ?: DEFAULT_GLASS_OPACITY).toDouble())
         root.put("settings", settings)
 
-        // 待办 / 健身 / 文档 / 私密记录的记录数据接入后，由母会话在这里补充
+        // 今日待办 / 健身 / 文档 / 私密记录的记录数据接入后，由母会话在这里补充
         root.put("modules", JSONObject())
 
         return root.toString(2)
@@ -94,6 +108,13 @@ class SettingsRepository(context: Context) {
                 prefs[themeModeKey] =
                     if (settings.optString("themeMode", THEME_LIGHT) == THEME_DARK) THEME_DARK else THEME_LIGHT
                 prefs[timeFormat24hKey] = settings.optBoolean("timeFormat24h", true)
+                // 老备份里没有 glassOpacity 时保留当前值
+                if (settings.has("glassOpacity")) {
+                    prefs[glassOpacityKey] = settings
+                        .optDouble("glassOpacity", DEFAULT_GLASS_OPACITY.toDouble())
+                        .toFloat()
+                        .coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+                }
             }
             true
         } catch (e: Exception) {
@@ -105,5 +126,8 @@ class SettingsRepository(context: Context) {
         const val APP_TAG = "life-manager"
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
+        const val DEFAULT_GLASS_OPACITY = 0.55f
+        const val GLASS_OPACITY_MIN = 0.2f
+        const val GLASS_OPACITY_MAX = 0.95f
     }
 }

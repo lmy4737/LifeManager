@@ -20,8 +20,14 @@ object Dimens {
 
     /** 卡片 */
     val cardPadding = 16.dp
-    val cardCorner = 16.dp
-    val itemCorner = 12.dp
+    val cardCorner = 24.dp
+    val itemCorner = 18.dp
+
+    /** 液态玻璃 */
+    val glassBlur = 18.dp
+    val glassBorderWidth = 1.dp
+    val topBarHeight = 56.dp
+    val bottomBarHeight = 64.dp
 
     /** 按钮 / 图标 */
     val buttonHeight = 48.dp

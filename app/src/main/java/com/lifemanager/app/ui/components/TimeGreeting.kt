@@ -6,16 +6,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.time.LocalTime
 
 /**
  * 问候语：严格读取手机本地时间，每 15 秒刷新一次（跨小时/跨天自动更新）。
  * 24 小时制：「15点了，下午才刚刚开始哦」；12 小时制：「下午3点了，下午才刚刚开始哦」。
- * 字体：系统宋体（Serif）+ 字间距。
+ * 字体：直接使用手机系统字体，不指定任何自定义字体。
  */
 @Composable
 fun TimeGreeting(
@@ -40,10 +38,7 @@ fun TimeGreeting(
 
     Text(
         text = "${hourLabel}点了，${greetingPhrase(hour)}",
-        style = MaterialTheme.typography.titleLarge.copy(
-            fontFamily = FontFamily.Serif,
-            letterSpacing = 1.sp,
-        ),
+        style = MaterialTheme.typography.titleLarge,
         color = MaterialTheme.colorScheme.primary,
         textAlign = textAlign,
         modifier = modifier,

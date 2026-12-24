@@ -3,6 +3,7 @@ package com.lifemanager.app.ui.settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,10 +25,13 @@ import com.lifemanager.app.ui.components.Footnote
 import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
 import com.lifemanager.app.ui.components.SectionCard
+import com.lifemanager.app.ui.components.SliderRow
+import com.lifemanager.app.ui.components.SubPageScaffold
 import com.lifemanager.app.ui.components.ToggleRow
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 private val LICENSE_TEXT = """
 MIT License
@@ -53,12 +57,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """.trimIndent()
 
+/** 设置：独立子界面（左上角返回箭头 + 无底部导航） */
 @Composable
 fun SettingsScreen(
     repository: SettingsRepository,
     hiddenIds: Set<String>,
     onVisibleChange: (id: String, visible: Boolean) -> Unit,
     onOpenTutorial: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -66,6 +72,9 @@ fun SettingsScreen(
 
     val themeMode by repository.themeMode.collectAsState(initial = SettingsRepository.THEME_LIGHT)
     val timeFormat24h by repository.timeFormat24h.collectAsState(initial = true)
+    val glassOpacity by repository.glassOpacity.collectAsState(
+        initial = SettingsRepository.DEFAULT_GLASS_OPACITY
+    )
 
     var showLicenseDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -116,78 +125,97 @@ fun SettingsScreen(
         }
     }
 
-    PageContainer(modifier = modifier) {
-        PageHeader(
-            title = "设置",
-            subtitle = "按自己的习惯调整人生管理器。",
-        )
-
-        // 1. 底部导航显隐
-        SectionCard(title = "底部导航栏") {
-            LifeTabSettingsItems(hiddenIds, onVisibleChange)
-        }
-        Footnote("关掉某个模块只是隐藏它的入口，里面存的数据原封不动；想让它回来，把开关再打开即可。")
-
-        // 2. 主题（纯白 / 纯黑）
-        SectionCard(title = "主题") {
-            ToggleRow(
-                label = "深色主题（黑）",
-                checked = themeMode == SettingsRepository.THEME_DARK,
-                onCheckedChange = { dark ->
-                    scope.launch {
-                        repository.setThemeMode(
-                            if (dark) SettingsRepository.THEME_DARK else SettingsRepository.THEME_LIGHT
-                        )
-                    }
-                },
+    SubPageScaffold(title = "设置", onBack = onBack, modifier = modifier) { innerPadding ->
+        PageContainer(modifier = Modifier.padding(innerPadding)) {
+            PageHeader(
+                title = "设置",
+                subtitle = "按自己的习惯调整人生管理器。",
             )
-        }
-        Footnote("关闭 = 纯白主题；打开 = 纯黑主题。")
 
-        // 3. 时间格式
-        SectionCard(title = "时间格式") {
-            ToggleRow(
-                label = "24 小时制",
-                checked = timeFormat24h,
-                onCheckedChange = { use24h ->
-                    scope.launch { repository.setTimeFormat24h(use24h) }
-                },
-            )
-        }
-        Footnote("打开：15点；关闭：下午3点。首页问候语会跟着这个格式显示。")
+            // 1. 底部导航显隐
+            SectionCard(title = "底部导航栏") {
+                LifeTabSettingsItems(hiddenIds, onVisibleChange)
+            }
+            Footnote("关掉某个模块只是隐藏首页底栏的入口，里面存的数据原封不动；想让它回来，把开关再打开即可。")
 
-        // 4. 备份与恢复
-        SectionCard(title = "备份与恢复") {
-            AppButton(
-                text = "导出备份",
-                onClick = {
-                    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
-                    exportLauncher.launch("人生管理器-备份-$stamp.json")
-                },
-            )
-            AppButton(
-                text = "导入备份",
-                onClick = { importLauncher.launch(arrayOf("*/*")) },
-            )
-            AppButton(
-                text = "导出 / 导入教程",
-                onClick = onOpenTutorial,
-            )
-        }
-        Footnote("备份是一个 .json 文件：换手机、重装 App 后导入即可恢复设置。不会操作就点上面的教程。")
+            // 2. 主题（纯白 / 纯黑）
+            SectionCard(title = "主题") {
+                ToggleRow(
+                    label = "深色主题（黑）",
+                    checked = themeMode == SettingsRepository.THEME_DARK,
+                    onCheckedChange = { dark ->
+                        scope.launch {
+                            repository.setThemeMode(
+                                if (dark) SettingsRepository.THEME_DARK else SettingsRepository.THEME_LIGHT
+                            )
+                        }
+                    },
+                )
+            }
+            Footnote("关闭 = 纯白主题；打开 = 纯黑主题。")
 
-        // 5. 关于
-        SectionCard(title = "关于") {
-            BulletItem("版本：$versionName")
-            BulletItem("开源许可：MIT License")
-            BulletItem("GitHub 仓库：发布后填写在这里")
+            // 3. 液态玻璃
+            SectionCard(title = "液态玻璃") {
+                SliderRow(
+                    label = "玻璃不透明度",
+                    value = glassOpacity,
+                    valueRange = SettingsRepository.GLASS_OPACITY_MIN..SettingsRepository.GLASS_OPACITY_MAX,
+                    valueText = "${(glassOpacity * 100).roundToInt()}%",
+                    onValueChange = { value ->
+                        scope.launch { repository.setGlassOpacity(value) }
+                    },
+                )
+            }
+            Footnote("卡片、按钮、底栏、顶栏都是圆角液态玻璃。数值越低越通透（背景更明显），越高越接近实心。")
+
+            // 4. 时间格式
+            SectionCard(title = "时间格式") {
+                ToggleRow(
+                    label = "24 小时制",
+                    checked = timeFormat24h,
+                    onCheckedChange = { use24h ->
+                        scope.launch { repository.setTimeFormat24h(use24h) }
+                    },
+                )
+            }
+            Footnote("打开：15点；关闭：下午3点。母界面的问候语会跟着这个格式显示。")
+
+            // 5. 备份与恢复
+            SectionCard(title = "备份与恢复") {
+                AppButton(
+                    text = "导出备份",
+                    onClick = {
+                        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+                        exportLauncher.launch("人生管理器-备份-$stamp.json")
+                    },
+                )
+                AppButton(
+                    text = "导入备份",
+                    onClick = { importLauncher.launch(arrayOf("*/*")) },
+                )
+                AppButton(
+                    text = "导出 / 导入教程",
+                    onClick = onOpenTutorial,
+                )
+            }
+            Footnote("备份是一个 .json 文件：换手机、重装 App 后导入即可恢复设置。不会操作就点上面的教程。")
+
+            // 6. 关于
+            SectionCard(title = "关于") {
+                BulletItem("版本：$versionName")
+                BulletItem("开源许可：MIT License")
+                BulletItem("液态玻璃效果：skydoves/Cloudy（Apache-2.0）")
+                BulletItem("GitHub 仓库：发布后填写在这里")
+            }
+            AppButton(text = "查看开源许可", onClick = { showLicenseDialog = true })
         }
-        AppButton(text = "查看开源许可", onClick = { showLicenseDialog = true })
     }
 
     if (showLicenseDialog) {
         AlertDialog(
             onDismissRequest = { showLicenseDialog = false },
+            shape = MaterialTheme.shapes.large,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("开源许可") },
             text = { Text(text = LICENSE_TEXT, style = MaterialTheme.typography.bodySmall) },
             confirmButton = {

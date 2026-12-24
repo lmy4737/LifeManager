@@ -5,7 +5,10 @@ import androidx.compose.ui.Modifier
 import com.lifemanager.app.ui.components.PlaceholderScreen
 
 @Composable
-fun LogScreen(modifier: Modifier = Modifier) {
+fun LogScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     PlaceholderScreen(
         headline = "私密记录",
         summary = "只存在这台手机上的个人时长记录，不联网、不上传。",
@@ -15,6 +18,7 @@ fun LogScreen(modifier: Modifier = Modifier) {
             "月度统计与日历回顾",
             "进入页面的密码 / 指纹锁（可选加）",
         ),
+        onBack = onBack,
         modifier = modifier,
     )
 }

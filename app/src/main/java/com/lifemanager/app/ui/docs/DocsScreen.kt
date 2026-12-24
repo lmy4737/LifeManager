@@ -5,7 +5,10 @@ import androidx.compose.ui.Modifier
 import com.lifemanager.app.ui.components.PlaceholderScreen
 
 @Composable
-fun DocsScreen(modifier: Modifier = Modifier) {
+fun DocsScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     PlaceholderScreen(
         headline = "我的文档",
         summary = "把自己写的 Markdown 文件带进来，随时翻开看。",
@@ -15,6 +18,7 @@ fun DocsScreen(modifier: Modifier = Modifier) {
             "长按删除已导入的文档",
             "导入后的文件留在 App 私有目录里，不依赖原路径",
         ),
+        onBack = onBack,
         modifier = modifier,
     )
 }
