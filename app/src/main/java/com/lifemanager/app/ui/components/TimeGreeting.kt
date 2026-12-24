@@ -6,16 +6,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
+import com.lifemanager.app.R
 import kotlinx.coroutines.delay
 import java.time.LocalTime
+
+/** 首页问候语字体：科黑体（已裁剪为仅含问候语字符的子集，授权见 licenses/KeHeiTi-授权协议.txt） */
+private val GreetingFontFamily = FontFamily(Font(R.font.ke_hei_ti))
 
 /**
  * 首页问候语：严格读取手机本地时间，每 15 秒刷新一次（跨小时/跨天自动更新）。
  * 24 小时制：「15点了，下午才刚刚开始哦」；12 小时制：「下午3点了，下午才刚刚开始哦」。
- *
- * 字体：宋体（衬线 Serif）+ 字间距，文艺感。
  */
 @Composable
 fun TimeGreeting(
@@ -40,8 +43,8 @@ fun TimeGreeting(
     Text(
         text = "${hourLabel}点了，${greetingPhrase(hour)}",
         style = MaterialTheme.typography.titleLarge.copy(
-            fontFamily = FontFamily.Serif,
-            letterSpacing = 1.sp,
+            fontFamily = GreetingFontFamily,
+            letterSpacing = 0.5.sp,
         ),
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier,

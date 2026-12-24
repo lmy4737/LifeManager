@@ -15,7 +15,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +28,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.docs.DocsScreen
 import com.lifemanager.app.ui.fitness.FitnessScreen
-import com.lifemanager.app.ui.lock.LockScreen
 import com.lifemanager.app.ui.log.LogScreen
+import com.lifemanager.app.ui.settings.BackupTutorialScreen
 import com.lifemanager.app.ui.settings.SettingsScreen
 import com.lifemanager.app.ui.today.TodayScreen
 import kotlinx.coroutines.launch
@@ -49,6 +48,9 @@ private enum class LifeTab(
     Settings("settings", "设置", "设置", Icons.Filled.Settings),
 }
 
+/** 全屏子界面：非 Tab 的二级页面（自带左上角返回箭头），新子界面往这里加成新分支即可 */
+private const val SUBPAGE_BACKUP_TUTORIAL = "backup_tutorial"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LifeManagerApp() {
@@ -58,34 +60,19 @@ fun LifeManagerApp() {
 
     val hiddenIds by repository.hiddenTabIds.collectAsState(initial = emptySet())
     val timeFormat24h by repository.timeFormat24h.collectAsState(initial = true)
-    val lockEnabled by repository.appLockEnabled.collectAsState(initial = false)
-    val lockScope by repository.appLockScope.collectAsState(initial = SettingsRepository.SCOPE_ALL)
-    val pinHash by repository.appLockPinHash.collectAsState(initial = "")
 
-    var unlocked by rememberSaveable { mutableStateOf(false) }
+    // 当前打开的全屏子界面；null = 一级 Tab 页面
+    var subPage by rememberSaveable { mutableStateOf<String?>(null) }
+
+    if (subPage == SUBPAGE_BACKUP_TUTORIAL) {
+        BackupTutorialScreen(onBack = { subPage = null })
+        return
+    }
 
     val visibleTabs = LifeTab.entries.filter { it == LifeTab.Settings || it.id !in hiddenIds }
     var currentTabId by rememberSaveable { mutableStateOf(LifeTab.Today.id) }
     // 当前 Tab 被隐藏时自动回落到第一个可见 Tab
     val currentTab = visibleTabs.firstOrNull { it.id == currentTabId } ?: visibleTabs.first()
-
-    val lockActive = lockEnabled && pinHash.isNotEmpty()
-    // 仅锁「记录」时，离开记录页就重新上锁
-    LaunchedEffect(currentTab, lockScope) {
-        if (lockScope == SettingsRepository.SCOPE_LOG_ONLY && currentTab != LifeTab.Log) {
-            unlocked = false
-        }
-    }
-    val needLock = lockActive && !unlocked &&
-        (lockScope == SettingsRepository.SCOPE_ALL || currentTab == LifeTab.Log)
-
-    if (needLock) {
-        LockScreen(
-            expectedPinHash = pinHash,
-            onUnlocked = { unlocked = true },
-        )
-        return
-    }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text(currentTab.title) }) },
@@ -114,6 +101,7 @@ fun LifeManagerApp() {
                 onVisibleChange = { id, visible ->
                     scope.launch { repository.setTabHidden(id, hidden = !visible) }
                 },
+                onOpenTutorial = { subPage = SUBPAGE_BACKUP_TUTORIAL },
                 modifier = contentModifier,
             )
         }
