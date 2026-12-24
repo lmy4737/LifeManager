@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.3.0"
+        versionName = "0.3.1"
     }
 
     buildTypes {
@@ -29,6 +29,12 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
     }
 }
 
@@ -49,8 +55,15 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
-    implementation("androidx.compose.animation:animation:1.10.0")
-    // 液态玻璃 / 背景模糊：skydoves/Cloudy（Apache-2.0，Android 12+ 走 RenderEffect，低版本自动降级）
-    implementation("com.github.skydoves:cloudy:0.6.1")
+    // 页面切换动画（版本由 Compose BOM 统一管理）
+    implementation("androidx.compose.animation:animation")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // 本地 JVM 测试（Robolectric，无需真机/模拟器即可跑 Compose 启动与页面跳转测试）
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation(platform("androidx.compose:compose-bom:2025.10.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

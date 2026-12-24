@@ -77,6 +77,8 @@ data class GlassTokens(
     val ambientC: Color,
     /** 斜向高光 */
     val sheen: Color,
+    /** 玻璃表面左上角的液态高光 */
+    val glassSheen: Color,
 )
 
 private val LightGlassTokens = GlassTokens(
@@ -87,6 +89,7 @@ private val LightGlassTokens = GlassTokens(
     ambientB = Color(0xFFE8E8E8),
     ambientC = Color(0xFFCBCBCB),
     sheen = Color(0x14FFFFFF),
+    glassSheen = Color(0x40FFFFFF),
 )
 
 private val DarkGlassTokens = GlassTokens(
@@ -97,6 +100,7 @@ private val DarkGlassTokens = GlassTokens(
     ambientB = Color(0xFF1F1F1F),
     ambientC = Color(0xFF2B2B2B),
     sheen = Color(0x14FFFFFF),
+    glassSheen = Color(0x26FFFFFF),
 )
 
 val LocalGlassTokens = staticCompositionLocalOf { LightGlassTokens }

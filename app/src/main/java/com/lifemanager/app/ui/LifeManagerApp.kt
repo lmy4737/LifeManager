@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppBackground
 import com.lifemanager.app.ui.components.LocalGlassAlpha
-import com.lifemanager.app.ui.components.LocalSky
 import com.lifemanager.app.ui.docs.DocsScreen
 import com.lifemanager.app.ui.fitness.FitnessScreen
 import com.lifemanager.app.ui.home.HomeNavItem
@@ -41,8 +39,6 @@ import com.lifemanager.app.ui.log.LogScreen
 import com.lifemanager.app.ui.settings.BackupTutorialScreen
 import com.lifemanager.app.ui.settings.SettingsScreen
 import com.lifemanager.app.ui.today.TodayScreen
-import com.skydoves.cloudy.rememberSky
-import com.skydoves.cloudy.sky
 import kotlinx.coroutines.launch
 
 /**
@@ -89,7 +85,6 @@ fun LifeManagerApp() {
 
     val hiddenIds by repository.hiddenTabIds.collectAsState(initial = emptySet())
     val timeFormat24h by repository.timeFormat24h.collectAsState(initial = true)
-    val themeMode by repository.themeMode.collectAsState(initial = SettingsRepository.THEME_LIGHT)
     val glassOpacity by repository.glassOpacity.collectAsState(
         initial = SettingsRepository.DEFAULT_GLASS_OPACITY
     )
@@ -98,20 +93,10 @@ fun LifeManagerApp() {
 
     val navItems = ALL_NAV_ITEMS.filter { it.id == SETTINGS_ID || it.id !in hiddenIds }
 
-    // 背景采样源：整个页面都在同一个 sky 容器里，玻璃表面就能模糊它下面的背景
-    val sky = rememberSky()
-
-    // 切换 themes 或页面滑动时，让玻璃重新采样背景，模糊跟着动
-    LaunchedEffect(themeMode) { sky.invalidate() }
-    LaunchedEffect(route) { sky.invalidate(TRANSITION_MS + 120L) }
-
-    Box(modifier = Modifier.fillMaxSize().sky(sky)) {
+    Box(modifier = Modifier.fillMaxSize()) {
         AppBackground()
 
-        CompositionLocalProvider(
-            LocalSky provides sky,
-            LocalGlassAlpha provides glassOpacity,
-        ) {
+        CompositionLocalProvider(LocalGlassAlpha provides glassOpacity) {
             AnimatedContent(
                 targetState = route,
                 transitionSpec = {

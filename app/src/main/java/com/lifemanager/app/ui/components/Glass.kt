@@ -7,66 +7,58 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import com.lifemanager.app.ui.theme.Dimens
 import com.lifemanager.app.ui.theme.LocalGlassTokens
-import com.skydoves.cloudy.Sky
-import com.skydoves.cloudy.cloudy
 
 /**
- * 圆角液态玻璃：背景模糊 + 半透明染色 + 玻璃边缘高光。
- * 底层用 skydoves/Cloudy（Apache-2.0）：Android 12+ 走 GPU RenderEffect，
- * 更低的系统自动降级为染色玻璃，不会崩、不会卡。
+ * 圆角液态玻璃（纯 Compose 绘制，不依赖任何第三方模糊库、不使用 RenderEffect/GraphicsLayer）：
+ * 半透明渐变染色 + 玻璃边缘高光描边。背景是柔和的灰阶光斑，所以无需实时模糊也能显出通透的层次，
+ * 并且在任何 Android 版本 / 模拟器 / 真机上都不会因 GPU 模糊路径闪退。
  */
-
-/** 当前页面的背景采样源，由 LifeManagerApp 注入；为 null 时玻璃退化为纯半透明色 */
-val LocalSky = staticCompositionLocalOf<Sky?> { null }
 
 /** 玻璃不透明度（0~1），由设置里的滑杆控制，所有玻璃组件共用 */
 val LocalGlassAlpha = compositionLocalOf { 0.55f }
 
 /**
- * 液态玻璃表面：模糊背后的内容 + 按不透明度染色 + 渐变高光描边。
+ * 液态玻璃表面：半透明渐变填充 + 渐变高光描边。
  * 用于「浮在背景上」的一级表面：卡片、顶栏、底部导航栏。
  */
 @Composable
 fun Modifier.liquidGlass(
     shape: Shape,
     alphaScale: Float = 1f,
-    blur: Dp = Dimens.glassBlur,
 ): Modifier {
-    val sky = LocalSky.current
     val tokens = LocalGlassTokens.current
-    val density = LocalDensity.current
     val alpha = (LocalGlassAlpha.current * alphaScale).coerceIn(0f, 1f)
-    val tint = tokens.tint.copy(alpha = alpha)
+    val fill = Brush.verticalGradient(
+        colors = listOf(
+            tokens.tint.copy(alpha = (alpha * 1.1f).coerceAtMost(1f)),
+            tokens.tint.copy(alpha = alpha),
+            tokens.tint.copy(alpha = (alpha * 0.86f).coerceAtLeast(0f)),
+        ),
+    )
     val rim = Brush.linearGradient(listOf(tokens.rimStart, tokens.rimEnd))
-
-    val clipped = this.clip(shape)
-    val backdrop = if (sky != null) {
-        clipped.cloudy(
-            sky = sky,
-            radius = with(density) { blur.roundToPx() },
-            tint = tint,
-            shape = shape,
+    return this
+        .clip(shape)
+        .background(fill, shape)
+        .background(
+            Brush.linearGradient(
+                colors = listOf(tokens.glassSheen, Color.Transparent, Color.Transparent),
+            ),
+            shape,
         )
-    } else {
-        clipped.background(tint, shape)
-    }
-    return backdrop.border(Dimens.glassBorderWidth, rim, shape)
+        .border(Dimens.glassBorderWidth, rim, shape)
 }
 
 /**
- * 轻量玻璃：不做背景模糊，只给半透明染色 + 高光描边。
- * 用于叠在玻璃卡片内部的小件（按钮等），避免一层套一层的重复模糊。
+ * 轻量玻璃：比 [liquidGlass] 更实一点的渐变染色 + 高光描边。
+ * 用于叠在玻璃卡片内部的小件（按钮等）。
  */
 @Composable
 fun Modifier.frostedGlass(
@@ -75,16 +67,22 @@ fun Modifier.frostedGlass(
 ): Modifier {
     val tokens = LocalGlassTokens.current
     val alpha = (LocalGlassAlpha.current * alphaScale).coerceIn(0f, 1f)
+    val fill = Brush.verticalGradient(
+        colors = listOf(
+            tokens.tint.copy(alpha = (alpha * 1.08f).coerceAtMost(1f)),
+            tokens.tint.copy(alpha = (alpha * 0.9f).coerceAtLeast(0f)),
+        ),
+    )
     val rim = Brush.linearGradient(listOf(tokens.rimStart, tokens.rimEnd))
     return this
         .clip(shape)
-        .background(tokens.tint.copy(alpha = alpha), shape)
+        .background(fill, shape)
         .border(Dimens.glassBorderWidth, rim, shape)
 }
 
 /**
  * 全局背景：纯白 / 纯黑底 + 几团柔和灰阶光斑 + 斜向高光。
- * 光斑是液态玻璃「有东西可折射」的前提；只使用黑白灰，保持纯黑白主题。
+ * 光斑让半透明玻璃有层次感；只使用黑白灰，保持纯黑白主题。
  */
 @Composable
 fun AppBackground(modifier: Modifier = Modifier) {

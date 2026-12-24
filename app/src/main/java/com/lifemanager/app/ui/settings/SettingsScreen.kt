@@ -204,7 +204,6 @@ fun SettingsScreen(
             SectionCard(title = "关于") {
                 BulletItem("版本：$versionName")
                 BulletItem("开源许可：MIT License")
-                BulletItem("液态玻璃效果：skydoves/Cloudy（Apache-2.0）")
                 BulletItem("GitHub 仓库：发布后填写在这里")
             }
             AppButton(text = "查看开源许可", onClick = { showLicenseDialog = true })
