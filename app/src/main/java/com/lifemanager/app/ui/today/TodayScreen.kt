@@ -84,18 +84,34 @@ fun TodayScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val repository = remember(context) { TodayRepository(context) }
+    val repository = remember(context) { TodayRepository.shared(context) }
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var today by remember { mutableStateOf(LocalDate.now()) }
     var tasks by remember { mutableStateOf(emptyList<TodoTask>()) }
+    var loaded by remember { mutableStateOf(false) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteId by rememberSaveable { mutableStateOf(NO_TASK) }
 
     // 稳定回调：不随每次重组新建，配合 key(task.id) 让未变化的行可被 Compose 跳过
     val toggleDone: (Long, Boolean) -> Unit = remember(repository, scope) {
         { id, done ->
+            // 先改本地列表让勾选立刻有视觉反馈，再异步落库；
+            // 数据库回流后的列表与本地一致时 State 按结构相等去重，不会再触发一次重组
+            val now = System.currentTimeMillis()
+            tasks = tasks
+                .map { task ->
+                    if (task.id != id) {
+                        task
+                    } else {
+                        task.copy(
+                            done = done,
+                            completedAt = if (done) task.completedAt ?: now else null,
+                        )
+                    }
+                }
+                .sortedForDisplay()
             scope.launch { repository.setDone(id, done) }
             Unit
         }
@@ -115,12 +131,19 @@ fun TodayScreen(
     suspend fun refreshToday() {
         val now = LocalDate.now()
         repository.purgeBefore(now)
-        today = now
+        if (now != today) {
+            tasks = emptyList()
+            loaded = false
+            today = now
+        }
     }
 
     // 收集今天列表：新增/勾选/删除/跨天清理后自动重新发射
     LaunchedEffect(repository, today) {
-        repository.tasksOf(today).collect { list -> tasks = list }
+        repository.tasksOf(today).collect { list ->
+            tasks = list
+            loaded = true
+        }
     }
 
     // 每次进入页面：重取本地日期并清理昨天及更早的记录
@@ -128,11 +151,17 @@ fun TodayScreen(
         refreshToday()
     }
 
-    // 从后台切回前台（含首次进入时 Lifecycle 同步派发的 ON_RESUME）：重取本地日期并清理
+    // 从后台切回前台：重取本地日期并清理。
+    // 首次挂载时 Lifecycle 会同步补发一次 ON_RESUME，已由上面的 LaunchedEffect 处理，这里跳过以免进页做两次清理。
+    val skipFirstResume = remember { booleanArrayOf(true) }
     DisposableEffect(lifecycleOwner, repository) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch { refreshToday() }
+                if (skipFirstResume[0]) {
+                    skipFirstResume[0] = false
+                } else {
+                    scope.launch { refreshToday() }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -149,6 +178,8 @@ fun TodayScreen(
             val newDay = LocalDate.now()
             if (newDay != today) {
                 repository.purgeBefore(newDay)
+                tasks = emptyList()
+                loaded = false
                 today = newDay
             }
         }
@@ -163,7 +194,9 @@ fun TodayScreen(
 
             AppButton(text = "＋ 添加待办", onClick = { showAddDialog = true })
 
-            if (tasks.isEmpty()) {
+            if (!loaded) {
+                // 首次读库期间先留白，避免「空状态」闪一下再跳到列表、进入转场中多一次布局
+            } else if (tasks.isEmpty()) {
                 EmptyState(
                     icon = Icons.Filled.CheckCircle,
                     title = "今天还没有待办",
@@ -207,6 +240,8 @@ fun TodayScreen(
             onDismiss = clearPendingDelete,
             onConfirm = {
                 clearPendingDelete()
+                // 先本地移除让列表立刻消失，再异步物理删除
+                tasks = tasks.filterNot { it.id == deletingTask.id }
                 scope.launch { repository.deleteTask(deletingTask.id) }
             },
         )
@@ -420,6 +455,13 @@ private fun outlinedFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = Color.Transparent,
     unfocusedContainerColor = Color.Transparent,
     disabledContainerColor = Color.Transparent,
+)
+
+/** 与 TodayRepository 的 SQL 排序保持一致：未完成在上（新建在前）、已完成在下（最近完成在前） */
+private fun List<TodoTask>.sortedForDisplay(): List<TodoTask> = sortedWith(
+    compareBy<TodoTask> { it.done }
+        .thenByDescending { if (it.done) (it.completedAt ?: 0L) else it.createdAt }
+        .thenByDescending { it.id }
 )
 
 /** 完成时间（epoch 毫秒）格式化为本地 HH:mm */

@@ -186,5 +186,20 @@ class TodayRepository(
     companion object {
         /** 库文件名（存在 App 私有目录 databases/today.db） */
         const val DB_NAME = "today.db"
+
+        @Volatile
+        private var sharedInstance: TodayRepository? = null
+
+        /**
+         * 进程内共享实例：页面反复进出时复用同一个数据库连接，
+         * 避免每次打开「今日待办」都重新打开、校验 today.db 造成进入页面时的额外开销。
+         */
+        fun shared(context: Context): TodayRepository {
+            return sharedInstance ?: synchronized(this) {
+                sharedInstance ?: TodayRepository(context.applicationContext).also {
+                    sharedInstance = it
+                }
+            }
+        }
     }
 }
