@@ -2,6 +2,7 @@ package com.lifemanager.app.ui.today
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -9,20 +10,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -30,13 +31,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.lifemanager.app.data.today.TodoTask
 import com.lifemanager.app.data.today.TodayRepository
+import com.lifemanager.app.data.today.TodoTask
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.EmptyState
 import com.lifemanager.app.ui.components.Footnote
@@ -44,7 +48,7 @@ import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
 import com.lifemanager.app.ui.components.SectionCard
 import com.lifemanager.app.ui.components.SubPageScaffold
-import com.lifemanager.app.ui.components.frostedGlass
+import com.lifemanager.app.ui.components.liquidGlass
 import com.lifemanager.app.ui.theme.Dimens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,6 +69,9 @@ private val COMPLETED_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPatte
  * 只展示本地今天（LocalDate.now()）的待办：
  * - 进入页面、从后台回到前台（ON_RESUME）、页面停留跨过本地零点 时，都会重取当前日期并物理删除更早的记录；
  * - 不保留历史、不提供切日期、不自动顺延。
+ *
+ * 性能约定：列表行是扁平内容（不再逐行叠玻璃层），只由外层 SectionCard 画一张液态玻璃，
+ * 行用 id 做 key、回调保持稳定引用，勾选/删除/开关弹窗时未变化的行直接跳过重组。
  */
 @Composable
 fun TodayScreen(
@@ -81,7 +88,25 @@ fun TodayScreen(
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteId by rememberSaveable { mutableStateOf(NO_TASK) }
 
-    // 切日期时先物理清理更早的记录，再让列表流切到新的一天
+    // 稳定回调：不随每次重组新建，配合 key(task.id) 让未变化的行可被 Compose 跳过
+    val toggleDone: (Long, Boolean) -> Unit = remember(repository, scope) {
+        { id, done ->
+            scope.launch { repository.setDone(id, done) }
+            Unit
+        }
+    }
+    val requestDelete = remember { { id: Long -> pendingDeleteId = id; Unit } }
+    val dismissAddDialog = remember { { showAddDialog = false; Unit } }
+    val confirmAddTask: (String, String?) -> Unit = remember(repository, scope, today) {
+        { title, note ->
+            showAddDialog = false
+            scope.launch { repository.addTask(title = title, note = note, date = today) }
+            Unit
+        }
+    }
+    val clearPendingDelete = remember { { pendingDeleteId = NO_TASK; Unit } }
+
+    // 切日期时先物理清理更早的记录，再让列表流切到新的一天（日期没变时 State 不触发重组）
     suspend fun refreshToday() {
         val now = LocalDate.now()
         repository.purgeBefore(now)
@@ -142,14 +167,20 @@ fun TodayScreen(
             } else {
                 val unfinished = tasks.count { !it.done }
                 SectionCard(title = "今天 · $unfinished 项未完成 / 共 ${tasks.size} 项") {
-                    tasks.forEach { task ->
-                        TodoRow(
-                            task = task,
-                            onCheckedChange = { checked ->
-                                scope.launch { repository.setDone(task.id, checked) }
-                            },
-                            onDeleteClick = { pendingDeleteId = task.id },
-                        )
+                    tasks.forEachIndexed { index, task ->
+                        key(task.id) {
+                            TodoRow(
+                                task = task,
+                                onCheckedChange = toggleDone,
+                                onDeleteClick = requestDelete,
+                            )
+                        }
+                        if (index != tasks.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                thickness = Dimens.glassBorderWidth,
+                            )
+                        }
                     }
                 }
                 Footnote("未完成在上、已完成在下；到了第二天零点，前一天的任务会被自动清空。")
@@ -159,59 +190,91 @@ fun TodayScreen(
 
     if (showAddDialog) {
         AddTaskDialog(
-            onDismiss = { showAddDialog = false },
-            onConfirm = { title, note ->
-                showAddDialog = false
-                scope.launch { repository.addTask(title = title, note = note, date = today) }
-            },
+            onDismiss = dismissAddDialog,
+            onConfirm = confirmAddTask,
         )
     }
 
     val deletingTask = tasks.firstOrNull { it.id == pendingDeleteId }
     if (deletingTask != null) {
-        AlertDialog(
-            onDismissRequest = { pendingDeleteId = NO_TASK },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(text = "删除待办", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Text(
-                    text = "确定删除「${deletingTask.title}」吗？删除后无法恢复。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteId = NO_TASK
-                        scope.launch { repository.deleteTask(deletingTask.id) }
-                    },
-                ) { Text("删除") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteId = NO_TASK }) { Text("取消") }
+        DeleteTaskDialog(
+            title = deletingTask.title,
+            onDismiss = clearPendingDelete,
+            onConfirm = {
+                clearPendingDelete()
+                scope.launch { repository.deleteTask(deletingTask.id) }
             },
         )
     }
 }
 
-/** 一条待办：勾选框 + 标题（完成划线置灰、可带备注与完成时间）+ 删除入口 */
+/**
+ * 液态玻璃弹窗外壳：默认 Dialog 动画 + 透明窗口，
+ * 玻璃由 Modifier.liquidGlass 绘制，自动读取 LocalGlassAlpha，和卡片/顶栏随设置里的不透明度滑杆严格同步。
+ */
+@Composable
+private fun GlassDialog(
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Dimens.gapXl, vertical = Dimens.gapXl)
+                .liquidGlass(MaterialTheme.shapes.large)
+                .padding(Dimens.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
+            content = content,
+        )
+    }
+}
+
+/** 弹窗底部一对胶囊按钮：取消 / 确认（确认可禁用） */
+@Composable
+private fun GlassDialogActions(
+    confirmText: String,
+    confirmEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
+    ) {
+        AppButton(
+            text = "取消",
+            onClick = onDismiss,
+            modifier = Modifier.weight(1f),
+        )
+        AppButton(
+            text = confirmText,
+            onClick = onConfirm,
+            enabled = confirmEnabled,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 一条待办：勾选框 + 标题（完成划线置灰、可带备注与完成时间）+ 删除入口（扁平内容，不单独画玻璃） */
 @Composable
 private fun TodoRow(
     task: TodoTask,
-    onCheckedChange: (Boolean) -> Unit,
-    onDeleteClick: () -> Unit,
+    onCheckedChange: (Long, Boolean) -> Unit,
+    onDeleteClick: (Long) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .frostedGlass(MaterialTheme.shapes.medium)
-            .padding(horizontal = Dimens.gapXs, vertical = Dimens.gapXs),
+            .padding(vertical = Dimens.gapXs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
             checked = task.done,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = { checked -> onCheckedChange(task.id, checked) },
             colors = CheckboxDefaults.colors(
                 checkedColor = MaterialTheme.colorScheme.primary,
                 uncheckedColor = MaterialTheme.colorScheme.outline,
@@ -234,14 +297,12 @@ private fun TodoRow(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                modifier = Modifier.fillMaxWidth(),
             )
             if (!task.note.isNullOrBlank()) {
                 Text(
                     text = task.note,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             if (task.done && task.completedAt != null) {
@@ -252,7 +313,7 @@ private fun TodoRow(
                 )
             }
         }
-        IconButton(onClick = onDeleteClick) {
+        IconButton(onClick = { onDeleteClick(task.id) }) {
             Icon(
                 imageVector = Icons.Filled.Delete,
                 contentDescription = "删除待办",
@@ -263,7 +324,7 @@ private fun TodoRow(
     }
 }
 
-/** 新增待办弹窗：标题必填、备注可选；只用 AlertDialog，不新增页面与路由 */
+/** 新增待办弹窗（液态玻璃）：标题必填、备注可选；只用弹窗，不新增页面与路由 */
 @Composable
 private fun AddTaskDialog(
     onDismiss: () -> Unit,
@@ -273,43 +334,54 @@ private fun AddTaskDialog(
     var note by rememberSaveable { mutableStateOf("") }
     val trimmedTitle = title.trim()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(text = "添加待办", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Dimens.gapSm)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("标题（必填）") },
-                    singleLine = true,
-                    colors = outlinedFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("备注（可选）") },
-                    minLines = 2,
-                    colors = outlinedFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm(trimmedTitle, note.trim().takeIf { it.isNotEmpty() })
-                },
-                enabled = trimmedTitle.isNotEmpty(),
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+    GlassDialog(onDismissRequest = onDismiss) {
+        Text(text = "添加待办", style = MaterialTheme.typography.titleLarge)
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text("标题（必填）") },
+            singleLine = true,
+            colors = outlinedFieldColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text("备注（可选）") },
+            minLines = 2,
+            colors = outlinedFieldColors(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        GlassDialogActions(
+            confirmText = "保存",
+            confirmEnabled = trimmedTitle.isNotEmpty(),
+            onDismiss = onDismiss,
+            onConfirm = { onConfirm(trimmedTitle, note.trim().takeIf { it.isNotEmpty() }) },
+        )
+    }
+}
+
+/** 删除确认弹窗（液态玻璃） */
+@Composable
+private fun DeleteTaskDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    GlassDialog(onDismissRequest = onDismiss) {
+        Text(text = "删除待办", style = MaterialTheme.typography.titleLarge)
+        Text(
+            text = "确定删除「$title」吗？删除后无法恢复。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        GlassDialogActions(
+            confirmText = "删除",
+            confirmEnabled = true,
+            onDismiss = onDismiss,
+            onConfirm = onConfirm,
+        )
+    }
 }
 
 @Composable
@@ -321,6 +393,9 @@ private fun outlinedFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
     focusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
     unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    focusedContainerColor = Color.Transparent,
+    unfocusedContainerColor = Color.Transparent,
+    disabledContainerColor = Color.Transparent,
 )
 
 /** 完成时间（epoch 毫秒）格式化为本地 HH:mm */

@@ -118,12 +118,17 @@ class TodayRepository(
      */
     suspend fun purgeBefore(today: LocalDate): Int {
         val day = dayKey(today)
-        return write { db ->
-            db.delete(
-                TodayOpenHelper.TABLE_TASKS,
-                "${TodayOpenHelper.COL_DATE} < ?",
-                arrayOf(day),
-            )
+        return writeMutex.withLock {
+            withContext(ioDispatcher) {
+                val deleted = helper.writableDatabase.delete(
+                    TodayOpenHelper.TABLE_TASKS,
+                    "${TodayOpenHelper.COL_DATE} < ?",
+                    arrayOf(day),
+                )
+                // 没删到任何行（例如每次进入/回到前台但日期没变）就不递增版本号，避免列表空重查、白刷一帧
+                if (deleted > 0) versions.value = versions.value + 1
+                deleted
+            }
         }
     }
 
