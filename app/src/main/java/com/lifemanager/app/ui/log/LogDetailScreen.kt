@@ -15,12 +15,12 @@ import androidx.compose.ui.Modifier
 import com.lifemanager.app.data.log.EndReason
 import com.lifemanager.app.data.log.LogRecord
 import com.lifemanager.app.data.log.LogStage
-import com.lifemanager.app.data.log.formatDurationMinutes
+import com.lifemanager.app.data.log.formatDurationText
 import com.lifemanager.app.data.log.formatEjaculated
 import com.lifemanager.app.data.log.formatStageCount
 import com.lifemanager.app.data.log.formatStageRangeText
 import com.lifemanager.app.data.log.formatStartedAtTime
-import com.lifemanager.app.data.log.formatStimulusText
+import com.lifemanager.app.data.log.formatStimulusLevel
 import com.lifemanager.app.ui.components.Footnote
 import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
@@ -30,11 +30,11 @@ import com.lifemanager.app.ui.theme.Dimens
 
 /**
  * 记录详情页（SubPageScaffold 标题「记录详情」，返回回记录列表）：
- * - 内容区左上角标题先醒目标出本次刺激强度（如「视觉刺激 · 中」），副标题是开始时间
+ * - 内容区左上角标题先醒目标出本次刺激强度（如「刺激强度 · 中」），副标题是开始时间
  * - 概览卡片：开始时间、时长、阶段数、是否射精、总下数（以及结束方式）
- * - 折线图：纵轴 = 下数，横轴 = 时间（分钟），每个阶段结束时间（5/10/15/20）一个点并按顺序连线，
+ * - 折线图：纵轴 = 下数，横轴 = 时间（分钟），每个阶段在其结束时（累计秒数）一个点并按顺序连线，
  *   每个点标出下数值；只有一个阶段时只画一个点；下数全 0 时画基线不崩
- * - 图下方逐个阶段列出：第 N 阶段、累计时间（如「0–5 分钟 · 累计 5:00」）、下数
+ * - 图下方逐个阶段列出：第 N 阶段、累计时间与本阶段用时、下数
  */
 @Composable
 internal fun LogDetailPage(
@@ -58,17 +58,17 @@ internal fun LogDetailPage(
             }
 
             val session = record.session
-            val stimulusText = formatStimulusText(session.stimulationType, session.stimulationLevel)
+            val levelText = formatStimulusLevel(session.stimulationLevel)
             val startedText = formatStartedAtTime(session.startedAt, timeFormat24h)
 
             PageHeader(
-                title = stimulusText,
+                title = levelText,
                 subtitle = startedText,
             )
 
             SectionCard(title = "本次概览") {
                 LogInfoRow(label = "开始时间", value = startedText)
-                LogInfoRow(label = "时长", value = formatDurationMinutes(session.durationSec))
+                LogInfoRow(label = "时长", value = formatDurationText(session.durationSec))
                 LogInfoRow(label = "阶段数", value = formatStageCount(session.stageCount))
                 LogInfoRow(label = "是否射精", value = formatEjaculated(session.ejaculated))
                 LogInfoRow(label = "总下数", value = "${session.totalStrokes} 下")
@@ -82,7 +82,7 @@ internal fun LogDetailPage(
                 LogLineChart(
                     seriesList = listOf(
                         LogChartSeries(
-                            points = record.stages.map { ChartPoint(minute = it.endSec / 60, strokes = it.strokes) },
+                            points = record.stages.map { ChartPoint(timeSec = it.endSec, strokes = it.strokes) },
                             color = MaterialTheme.colorScheme.primary,
                             pattern = ChartLinePattern.SOLID,
                             marker = ChartMarker.CIRCLE,
@@ -93,12 +93,15 @@ internal fun LogDetailPage(
                         .fillMaxWidth()
                         .height(Dimens.imagePreviewHeight + Dimens.gapXl),
                 )
-                Footnote("纵轴为下数，横轴为时间（分钟）；每个点是该阶段结束时间（5 / 10 / 15 / 20 分钟）对应的下数，点上方标出下数值。")
+                Footnote("纵轴为下数，横轴为时间（分钟）；每个点是该阶段结束时的累计时间与这一阶段的下数，点上方标出下数值。")
             }
 
             SectionCard(title = "各阶段") {
                 record.stages.forEachIndexed { index, stage ->
-                    StageRow(stage = stage)
+                    StageRow(
+                        stage = stage,
+                        startSec = if (index == 0) 0 else record.stages[index - 1].endSec,
+                    )
                     if (index != record.stages.lastIndex) {
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant,
@@ -111,9 +114,9 @@ internal fun LogDetailPage(
     }
 }
 
-/** 单个阶段一行：第 N 阶段 + 「0–5 分钟 · 累计 5:00」 + 下数 */
+/** 单个阶段一行：第 N 阶段 + 「累计 05:00 · 本阶段 5 分钟」 + 下数 */
 @Composable
-private fun StageRow(stage: LogStage) {
+private fun StageRow(stage: LogStage, startSec: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -131,7 +134,7 @@ private fun StageRow(stage: LogStage) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = formatStageRangeText(stage.stageIndex, stage.endSec),
+                text = formatStageRangeText(startSec, stage.endSec),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

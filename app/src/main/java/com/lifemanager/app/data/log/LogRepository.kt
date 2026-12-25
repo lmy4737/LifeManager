@@ -58,7 +58,6 @@ class LogRepository(
                 put(LogOpenHelper.COL_STARTED_AT, draft.startedAt)
                 put(LogOpenHelper.COL_ENDED_AT, draft.endedAt)
                 put(LogOpenHelper.COL_DURATION_SEC, durationSec)
-                put(LogOpenHelper.COL_STIMULATION_TYPE, draft.stimulationType.name)
                 put(LogOpenHelper.COL_STIMULATION_LEVEL, draft.stimulationLevel.name)
                 put(LogOpenHelper.COL_EJACULATED, if (draft.ejaculated) 1 else 0)
                 put(LogOpenHelper.COL_END_REASON, draft.endReason.name)
@@ -108,7 +107,6 @@ class LogRepository(
                         put(LogOpenHelper.COL_STARTED_AT, session.startedAt)
                         put(LogOpenHelper.COL_ENDED_AT, session.endedAt)
                         put(LogOpenHelper.COL_DURATION_SEC, session.durationSec)
-                        put(LogOpenHelper.COL_STIMULATION_TYPE, session.stimulationType.name)
                         put(LogOpenHelper.COL_STIMULATION_LEVEL, session.stimulationLevel.name)
                         put(LogOpenHelper.COL_EJACULATED, if (session.ejaculated) 1 else 0)
                         put(LogOpenHelper.COL_END_REASON, session.endReason.name)
@@ -198,7 +196,6 @@ class LogRepository(
         startedAt = getLong(getColumnIndexOrThrow(LogOpenHelper.COL_STARTED_AT)),
         endedAt = getLong(getColumnIndexOrThrow(LogOpenHelper.COL_ENDED_AT)),
         durationSec = getInt(getColumnIndexOrThrow(LogOpenHelper.COL_DURATION_SEC)),
-        stimulationType = StimulusType.valueOf(getString(getColumnIndexOrThrow(LogOpenHelper.COL_STIMULATION_TYPE))),
         stimulationLevel = StimulusLevel.valueOf(getString(getColumnIndexOrThrow(LogOpenHelper.COL_STIMULATION_LEVEL))),
         ejaculated = getInt(getColumnIndexOrThrow(LogOpenHelper.COL_EJACULATED)) != 0,
         endReason = EndReason.valueOf(getString(getColumnIndexOrThrow(LogOpenHelper.COL_END_REASON))),
@@ -221,10 +218,10 @@ class LogRepository(
 
         private const val SESSION_COLUMNS =
             "${LogOpenHelper.COL_ID}, ${LogOpenHelper.COL_STARTED_AT}, ${LogOpenHelper.COL_ENDED_AT}, " +
-                "${LogOpenHelper.COL_DURATION_SEC}, ${LogOpenHelper.COL_STIMULATION_TYPE}, " +
-                "${LogOpenHelper.COL_STIMULATION_LEVEL}, ${LogOpenHelper.COL_EJACULATED}, " +
-                "${LogOpenHelper.COL_END_REASON}, ${LogOpenHelper.COL_STAGE_COUNT}, " +
-                "${LogOpenHelper.COL_TOTAL_STROKES}, ${LogOpenHelper.COL_CREATED_AT}"
+                "${LogOpenHelper.COL_DURATION_SEC}, ${LogOpenHelper.COL_STIMULATION_LEVEL}, " +
+                "${LogOpenHelper.COL_EJACULATED}, ${LogOpenHelper.COL_END_REASON}, " +
+                "${LogOpenHelper.COL_STAGE_COUNT}, ${LogOpenHelper.COL_TOTAL_STROKES}, " +
+                "${LogOpenHelper.COL_CREATED_AT}"
 
         private const val STAGE_COLUMNS =
             "${LogOpenHelper.COL_ID}, ${LogOpenHelper.COL_SESSION_ID}, ${LogOpenHelper.COL_STAGE_INDEX}, " +

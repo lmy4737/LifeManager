@@ -5,7 +5,6 @@ import com.lifemanager.app.data.log.LogRecord
 import com.lifemanager.app.data.log.LogSession
 import com.lifemanager.app.data.log.LogStage
 import com.lifemanager.app.data.log.StimulusLevel
-import com.lifemanager.app.data.log.StimulusType
 import com.lifemanager.app.data.log.computeLogStats
 import com.lifemanager.app.data.log.countLogStatsInRange
 import com.lifemanager.app.data.log.localDateOf
@@ -36,7 +35,6 @@ class LogStatsTest {
             startedAt = startedAt,
             endedAt = startedAt + 300_000L,
             durationSec = 300,
-            stimulationType = StimulusType.VISUAL,
             stimulationLevel = StimulusLevel.MEDIUM,
             ejaculated = ejaculated,
             endReason = EndReason.NORMAL,

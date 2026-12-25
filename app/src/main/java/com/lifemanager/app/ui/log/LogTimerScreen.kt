@@ -32,14 +32,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.lifemanager.app.data.log.LOG_MAX_STAGES
 import com.lifemanager.app.data.log.LOG_MAX_STROKES_DIGITS
-import com.lifemanager.app.data.log.LOG_STAGE_SECONDS
+import com.lifemanager.app.data.log.LogRecordedStage
 import com.lifemanager.app.data.log.LogRepository
 import com.lifemanager.app.data.log.LogTimerPhase
 import com.lifemanager.app.data.log.LogTimerState
 import com.lifemanager.app.data.log.StimulusLevel
-import com.lifemanager.app.data.log.StimulusType
 import com.lifemanager.app.data.log.formatTimerText
 import com.lifemanager.app.data.log.parseStrokes
 import com.lifemanager.app.data.log.sanitizeStrokesInput
@@ -54,7 +52,7 @@ import com.lifemanager.app.ui.theme.Dimens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 计时页全部弹窗之外的界面状态在页面销毁重建（如旋转屏幕）时的保存器 */
+/** 计时页状态在页面销毁重建（如旋转屏幕）时的保存器；用「endSec:strokes」逗号串保存已记录阶段 */
 private val LogTimerStateSaver = listSaver<LogTimerState, Any>(
     save = { state ->
         listOf(
@@ -62,32 +60,39 @@ private val LogTimerStateSaver = listSaver<LogTimerState, Any>(
             state.activeMillis,
             state.runStartRealtime,
             state.startedAtWall,
-            state.recordedStrokes.joinToString(","),
+            state.recordedStages.joinToString(",") { "${it.endSec}:${it.strokes}" },
         )
     },
     restore = { saved ->
-        val strokesText = saved[4] as String
+        val stagesText = saved[4] as String
+        val stages = if (stagesText.isEmpty()) {
+            emptyList()
+        } else {
+            stagesText.split(",").map { item ->
+                val parts = item.split(":")
+                LogRecordedStage(endSec = parts[0].toInt(), strokes = parts[1].toInt())
+            }
+        }
         LogTimerState(
             phase = LogTimerPhase.valueOf(saved[0] as String),
             activeMillis = saved[1] as Long,
             runStartRealtime = saved[2] as Long,
             startedAtWall = saved[3] as Long,
-            recordedStrokes = if (strokesText.isEmpty()) {
-                emptyList()
-            } else {
-                strokesText.split(",").map { it.toInt() }
-            },
+            recordedStages = stages,
         )
     },
 )
 
 /**
- * 计时页（开始自慰）：大号 mm:ss 每秒跳动 + 「第 N / 4 阶段」提示。
+ * 计时页（开始自慰）：大号 mm:ss 每秒跳动 + 「第 N 阶段」提示（下面再小字显示本阶段已计时长）。
  *
- * 计时规则全部在纯逻辑状态机 [LogTimerState] 里：时间只认 SystemClock.elapsedRealtime() 的真实流逝，
- * 本页每秒只负责刷新显示，不累加时间。页面按状态机阶段弹出液态玻璃弹窗：
- * - 5 / 10 / 15 分钟自动暂停 → 选择弹窗（结束 / 继续）→ 继续则填「第 N 阶段插的下数」
- * - 20 分钟强制结束 → 结束表单（不可返回、不可关闭，只能填完保存）
+ * 计时规则（纯逻辑状态机 [LogTimerState]，时间只认 SystemClock.elapsedRealtime() 的真实流逝，不累加）：
+ * - 不按固定时间提醒：阶段由用户按体感自己划分。想进入下一阶段时点「继续」→ 弹液态玻璃弹窗填写
+ *   「第 N 阶段插的下数」（计时暂停）→ 点「继续」记下这一阶段（结束秒数 = 累计整秒）并立刻开始下一阶段；
+ *   填写框点「返回」不记录、回到计时继续
+ * - 点「结束本次」→ 结束表单（外界刺激强度 低/中/高、本阶段下数、是否射精 射了/没射），
+ *   填全才能点「完成」；非强制的结束表单可点「返回」回到计时
+ * - 到 20:00 直接强制结束：停在 20:00，进入结束表单（不可返回、不可关闭，只能填完保存）
  * - 计时中按返回（左上角箭头 / 系统返回键）→「本次正在进行中」（继续计时 / 结束本次）
  * - 所有弹窗打开期间计时暂停，关闭后从暂停处继续；离开页面时恢复屏幕常亮设置
  * - 只在点「完成」保存成功时才写库并回到主页；保存失败会提示并留在表单，不丢数据
@@ -119,7 +124,7 @@ internal fun LogTimerPage(
         onDispose { view.keepScreenOn = previous }
     }
 
-    // 每秒刷新一次显示，并用真实流逝时间校正阶段节点（不靠 delay 累加时间）
+    // 每秒刷新一次显示，并用真实流逝时间校正 20 分钟上限（不靠 delay 累加时间）
     LaunchedEffect(timerState.phase) {
         if (timerState.phase != LogTimerPhase.RUNNING) return@LaunchedEffect
         while (true) {
@@ -134,7 +139,7 @@ internal fun LogTimerPage(
         }
     }
 
-    // 回到前台：按真实流逝时间校正到最近的 5 分钟节点（或 20 分钟上限）
+    // 回到前台：按真实流逝时间校正（满 20 分钟则进入强制结束）
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -154,15 +159,13 @@ internal fun LogTimerPage(
         tickNow = now
         val paused = timerState.pause(now)
         timerState = paused
-        // 如果按下返回时刚好到节点：pause() 会直接切到 AT_NODE / FORCED_END，对应弹窗直接出现；
-        // 真正停在中途（PAUSED）才弹「本次正在进行中」确认框
+        // 如果按下返回时刚好满 20 分钟：pause() 会直接切到 FORCED_END，强制结束表单直接出现
         if (paused.phase == LogTimerPhase.PAUSED) {
             showExitDialog = true
         }
     }
 
     fun submitEndForm(
-        type: StimulusType,
         level: StimulusLevel,
         ejaculated: Boolean,
         finalStrokes: Int,
@@ -173,7 +176,6 @@ internal fun LogTimerPage(
         val current = timerState
         scope.launch {
             val draft = current.toRecordDraft(
-                stimulationType = type,
                 stimulationLevel = level,
                 ejaculated = ejaculated,
                 finalStageStrokes = finalStrokes,
@@ -198,6 +200,9 @@ internal fun LogTimerPage(
     val elapsedMillis = timerState.elapsedMillisAt(tickNow)
     val elapsedSeconds = (elapsedMillis / 1000L).toInt()
     val stage = timerState.currentStage
+    val stageElapsedSeconds = (elapsedSeconds - timerState.lastRecordedEndSec).coerceAtLeast(0)
+    // 当前阶段至少已满 1 个整秒（结束秒数必须晚于上一阶段结束秒数），才允许切阶段 / 结束
+    val canFinishStage = elapsedSeconds > timerState.lastRecordedEndSec
 
     SubPageScaffold(
         title = "计时",
@@ -207,7 +212,7 @@ internal fun LogTimerPage(
         PageContainer(modifier = Modifier.padding(inner)) {
             PageHeader(
                 title = "计时",
-                subtitle = "最长 20 分钟，每 5 分钟提醒一次；填写数据时计时暂停。",
+                subtitle = "最长 20 分钟；随时点「继续」进入下一阶段并记录本阶段下数，填写数据时计时暂停。",
             )
             SectionCard {
                 Column(
@@ -224,18 +229,59 @@ internal fun LogTimerPage(
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = "第 $stage / $LOG_MAX_STAGES 阶段",
+                        text = "第 $stage 阶段",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        text = "本阶段 ${formatTimerText(stageElapsedSeconds)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
                 }
             }
-            Footnote("到 5 / 10 / 15 分钟会自动暂停并弹出提醒；满 20 分钟直接强制结束。弹窗打开和填写数据期间计时暂停，不计入时长。")
+            if (timerState.phase == LogTimerPhase.RUNNING) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
+                ) {
+                    AppButton(
+                        text = "结束本次",
+                        onClick = {
+                            val now = SystemClock.elapsedRealtime()
+                            tickNow = now
+                            val next = timerState.openEndForm(now)
+                            timerState = next
+                            if (next.phase == LogTimerPhase.RUNNING) {
+                                Toast.makeText(context, "当前阶段还没满 1 秒", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = canFinishStage,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppButton(
+                        text = "继续",
+                        onClick = {
+                            val now = SystemClock.elapsedRealtime()
+                            tickNow = now
+                            val next = timerState.requestNextStage(now)
+                            timerState = next
+                            if (next.phase == LogTimerPhase.RUNNING) {
+                                Toast.makeText(context, "当前阶段还没满 1 秒", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = canFinishStage && timerState.canContinueToNextStage,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Footnote("阶段长短由你自己决定：想结束当前阶段时点「继续」，填写这一阶段的下数后立刻开始下一阶段；点「结束本次」可随时结束（按返回会弹窗确认是否结束本次）；满 20 分钟自动强制结束。弹窗打开和填写数据期间计时暂停，不计入时长。")
         }
     }
 
     when {
         showExitDialog && timerState.phase == LogTimerPhase.PAUSED -> ExitConfirmDialog(
+            canEnd = canFinishStage,
             onContinue = {
                 showExitDialog = false
                 val now = SystemClock.elapsedRealtime()
@@ -244,7 +290,9 @@ internal fun LogTimerPage(
             },
             onEnd = {
                 showExitDialog = false
-                timerState = timerState.endFromPause()
+                val now = SystemClock.elapsedRealtime()
+                tickNow = now
+                timerState = timerState.openEndForm(now)
             },
             onDismissRequest = {
                 // 点弹窗外 / 系统返回等同于继续计时，不误结束本次
@@ -255,15 +303,14 @@ internal fun LogTimerPage(
             },
         )
 
-        timerState.phase == LogTimerPhase.AT_NODE -> NodeChoiceDialog(
-            stage = timerState.currentStage,
-            onEnd = { timerState = timerState.endFromNode() },
-            onContinue = { timerState = timerState.continueFromNode() },
-        )
-
         timerState.phase == LogTimerPhase.STROKE_INPUT -> StageStrokesDialog(
             stage = timerState.currentStage,
-            onBack = { timerState = timerState.backToNodeChoice() },
+            endSec = (timerState.activeMillis / 1000L).toInt(),
+            onBack = {
+                val now = SystemClock.elapsedRealtime()
+                tickNow = now
+                timerState = timerState.backFromStrokeInput(now)
+            },
             onConfirm = { strokes ->
                 val now = SystemClock.elapsedRealtime()
                 tickNow = now
@@ -273,20 +320,28 @@ internal fun LogTimerPage(
 
         timerState.phase == LogTimerPhase.END_FORM || timerState.phase == LogTimerPhase.FORCED_END -> {
             val forced = timerState.phase == LogTimerPhase.FORCED_END
-            val canGoBack = timerState.phase == LogTimerPhase.END_FORM && timerState.isAtNodeEnd
             EndFormDialog(
                 forced = forced,
-                stage = timerState.endStage,
                 busy = saving,
                 errorMessage = saveError,
-                showBack = canGoBack,
-                onBack = { if (!saving) timerState = timerState.backFromEndForm() },
-                onDismissRequest = {
-                    // 20 分钟强制结束 / 中途结束：不可关闭，必须填完保存；节点上点「结束」进来的才允许返回选择弹窗
-                    if (!saving && canGoBack) timerState = timerState.backFromEndForm()
+                showBack = !forced,
+                onBack = {
+                    if (!saving) {
+                        val now = SystemClock.elapsedRealtime()
+                        tickNow = now
+                        timerState = timerState.backFromEndForm(now)
+                    }
                 },
-                onSubmit = { type, level, ejaculated, strokes ->
-                    submitEndForm(type, level, ejaculated, strokes)
+                onDismissRequest = {
+                    // 20 分钟强制结束不可关闭，必须填完保存；主动点「结束」进来的可返回继续计时
+                    if (!saving && !forced) {
+                        val now = SystemClock.elapsedRealtime()
+                        tickNow = now
+                        timerState = timerState.backFromEndForm(now)
+                    }
+                },
+                onSubmit = { level, ejaculated, strokes ->
+                    submitEndForm(level, ejaculated, strokes)
                 },
             )
         }
@@ -298,6 +353,7 @@ internal fun LogTimerPage(
 /** 计时中按返回：「本次正在进行中」（左「继续计时」/ 右「结束本次」） */
 @Composable
 private fun ExitConfirmDialog(
+    canEnd: Boolean,
     onContinue: () -> Unit,
     onEnd: () -> Unit,
     onDismissRequest: () -> Unit,
@@ -325,60 +381,23 @@ private fun ExitConfirmDialog(
             AppButton(
                 text = "结束本次",
                 onClick = onEnd,
+                enabled = canEnd,
                 modifier = Modifier.weight(1f),
             )
         }
     }
 }
 
-/** 到 5 / 10 / 15 分钟节点：自动暂停并选择「结束」或「继续」 */
-@Composable
-private fun NodeChoiceDialog(
-    stage: Int,
-    onEnd: () -> Unit,
-    onContinue: () -> Unit,
-) {
-    GlassDialog(onDismissRequest = { /* 节点选择必须二选一，点外面 / 返回不关闭 */ }) {
-        Text(
-            text = "已到 ${formatTimerText(stage * LOG_STAGE_SECONDS)}",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-            text = "第 $stage 阶段结束，计时已暂停。要结束本次，还是填写下数后继续下一阶段？",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
-        ) {
-            AppButton(
-                text = "结束",
-                onClick = onEnd,
-                modifier = Modifier.weight(1f),
-            )
-            AppButton(
-                text = "继续",
-                onClick = onContinue,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-/** 节点上点「继续」：填写刚结束阶段的下数（必填，0 及以上的整数，最多 5 位） */
+/** 点「继续」后：填写刚结束这一阶段的下数（必填，0 及以上的整数，最多 5 位；计时保持暂停） */
 @Composable
 private fun StageStrokesDialog(
     stage: Int,
+    endSec: Int,
     onBack: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
     var input by rememberSaveable(stage) { mutableStateOf("") }
     val strokes = parseStrokes(input)
-    val stageMinutes = LOG_STAGE_SECONDS / 60
-    val startMinute = (stage - 1) * stageMinutes
-    val endMinute = stage * stageMinutes
 
     GlassDialog(onDismissRequest = onBack) {
         Text(
@@ -387,7 +406,7 @@ private fun StageStrokesDialog(
             color = MaterialTheme.colorScheme.primary,
         )
         Text(
-            text = "填写刚刚结束的 $startMinute–$endMinute 分钟（累计 ${formatTimerText(stage * LOG_STAGE_SECONDS)}）这一阶段插的下数；计时保持暂停。",
+            text = "计时已暂停在 ${formatTimerText(endSec)}。填写第 $stage 阶段插的下数，点「继续」后从此刻开始下一阶段计时。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -428,29 +447,27 @@ private fun StageStrokesDialog(
 
 /**
  * 结束表单（液态玻璃弹窗，内容多时可滚动）：
- * 1) 本次外界刺激类型（视觉刺激 / 心理刺激）
- * 2) 外界刺激强度（低 / 中 / 高）
- * 3) 本阶段插的下数（必填）
- * 4) 本次是否射精（射了 / 没射）
- * 全部填完才能点「完成」；20 分钟强制结束时只有「完成」，5 / 10 / 15 分钟主动结束时有左下「返回」。
+ * 1) 外界刺激强度（低 / 中 / 高）
+ * 2) 本阶段插的下数（必填）
+ * 3) 本次是否射精（射了 / 没射）
+ * 全部填完才能点「完成」；20 分钟强制结束时只有「完成」、不可关闭；
+ * 主动结束进入时左下有「返回」，点返回回到计时继续当前阶段。
  */
 @Composable
 private fun EndFormDialog(
     forced: Boolean,
-    stage: Int,
     busy: Boolean,
     errorMessage: String?,
     showBack: Boolean,
     onBack: () -> Unit,
     onDismissRequest: () -> Unit,
-    onSubmit: (StimulusType, StimulusLevel, Boolean, Int) -> Unit,
+    onSubmit: (StimulusLevel, Boolean, Int) -> Unit,
 ) {
-    var typeIndex by rememberSaveable { mutableStateOf(-1) }
     var levelIndex by rememberSaveable { mutableStateOf(-1) }
     var strokesInput by rememberSaveable { mutableStateOf("") }
     var ejaculatedIndex by rememberSaveable { mutableStateOf(-1) }
     val strokes = parseStrokes(strokesInput)
-    val canSubmit = !busy && typeIndex >= 0 && levelIndex >= 0 && ejaculatedIndex >= 0 && strokes != null
+    val canSubmit = !busy && levelIndex >= 0 && ejaculatedIndex >= 0 && strokes != null
 
     GlassDialog(onDismissRequest = onDismissRequest) {
         Text(
@@ -462,7 +479,7 @@ private fun EndFormDialog(
             text = if (forced) {
                 "计时已停在 20:00。填完下面的数据并点「完成」保存本次记录。"
             } else {
-                "计时已暂停，第 $stage 阶段的下数填在下面。全部填完后点「完成」保存本次记录。"
+                "计时已暂停。填完下面的数据并点「完成」保存本次记录；点「返回」可继续计时。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -473,12 +490,6 @@ private fun EndFormDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
         ) {
-            LogOptionGroup(
-                title = "本次外界刺激类型",
-                options = StimulusType.entries.map { it.label },
-                selectedIndex = typeIndex.takeIf { it >= 0 },
-                onSelect = { typeIndex = it },
-            )
             LogOptionGroup(
                 title = "外界刺激强度",
                 options = StimulusLevel.entries.map { it.label },
@@ -532,7 +543,6 @@ private fun EndFormDialog(
             AppButton(
                 text = "完成",
                 onClick = {
-                    val type = StimulusType.entries.getOrNull(typeIndex)
                     val level = StimulusLevel.entries.getOrNull(levelIndex)
                     val ejaculated = when (ejaculatedIndex) {
                         0 -> true
@@ -540,8 +550,8 @@ private fun EndFormDialog(
                         else -> null
                     }
                     val finalStrokes = strokes
-                    if (type != null && level != null && ejaculated != null && finalStrokes != null) {
-                        onSubmit(type, level, ejaculated, finalStrokes)
+                    if (level != null && ejaculated != null && finalStrokes != null) {
+                        onSubmit(level, ejaculated, finalStrokes)
                     }
                 },
                 enabled = canSubmit,

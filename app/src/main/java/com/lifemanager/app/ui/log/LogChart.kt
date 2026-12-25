@@ -23,14 +23,15 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import com.lifemanager.app.data.log.LOG_MAX_DURATION_SECONDS
 import com.lifemanager.app.ui.theme.Dimens
 
 /**
- * 模块内的折线图（纯 Compose Canvas + TextMeasurer 自绘，不引入新依赖、不用彩色）。
+ * 模块内的折线图（纯 Compose Canvas + TextMeasurer 绘制，不引入新依赖、不用彩色）。
  *
- * 坐标约定：纵轴 = 下数；横轴 = 时间（分钟），固定 0–20 分钟，刻度 5 / 10 / 15 / 20。
- * 每条折线（[LogChartSeries]）的点按分钟定位、按顺序连线；只有一个点时只画点不连线；
- * 下数全为 0 时纵轴上限按 1 处理，正常画基线不会崩。
+ * 坐标约定：纵轴 = 下数；横轴 = 时间（分钟），固定 0–20 分钟（总时长上限 20 分钟），刻度 5 / 10 / 15 / 20。
+ * 每个点按「该阶段结束时的累计有效秒数」定位（阶段长短由用户体感决定，可以落在任意秒数，所以横轴按秒换算），
+ * 按顺序连线；只有一个点时只画点不连线；下数全为 0 时纵轴上限按 1 处理，正常画基线不会崩。
  *
  * 对比多条记录时用「不同灰度（[ChartSeriesStyle.alpha] 叠在主题色上）+ 不同线型 + 不同点形」区分，
  * 图例里的线段示例用同一个 [LogLegendSample] 绘制，保证图例与图上线型、点形一一对应。
@@ -42,9 +43,9 @@ internal enum class ChartLinePattern { SOLID, DASHED, DOTTED, DASH_DOT }
 /** 数据点形状：圆 / 方 / 三角 / 菱形 */
 internal enum class ChartMarker { CIRCLE, SQUARE, TRIANGLE, DIAMOND }
 
-/** 图上的一个数据点：横轴 [minute]（阶段结束时间 5/10/15/20 分钟），纵轴 [strokes]（该阶段下数） */
+/** 图上的一个数据点：横轴 [timeSec]（该阶段结束时的累计有效秒数），纵轴 [strokes]（该阶段下数） */
 internal data class ChartPoint(
-    val minute: Int,
+    val timeSec: Int,
     val strokes: Int,
 )
 
@@ -71,9 +72,8 @@ internal val COMPARE_SERIES_STYLES: List<ChartSeriesStyle> = listOf(
     ChartSeriesStyle(alpha = 0.4f, pattern = ChartLinePattern.DASH_DOT, marker = ChartMarker.DIAMOND),
 )
 
-/** 横轴固定 0–20 分钟，刻度 5 / 10 / 15 / 20 */
-private const val CHART_MAX_MINUTE = 20
-private val CHART_X_TICKS = listOf(5, 10, 15, 20)
+/** 横轴固定 0–20 分钟（横轴按秒定位，上限 = 20 分钟 = [LOG_MAX_DURATION_SECONDS] 秒），刻度 5 / 10 / 15 / 20 分钟 */
+private val CHART_X_TICK_MINUTES = listOf(5, 10, 15, 20)
 
 /** 纵轴上限取整：把最大下数向上取整到 1 / 2 / 5 × 10^n，避免折线贴顶；全 0 时返回 1 */
 internal fun niceChartAxisMax(maxValue: Int): Int {
@@ -123,7 +123,8 @@ internal fun LogLineChart(
         val maxStrokes = seriesList.flatMap { it.points }.maxOfOrNull { it.strokes } ?: 0
         val axisMax = niceChartAxisMax(maxStrokes)
 
-        fun xOf(minute: Int): Float = plotLeft + plotWidth * (minute.coerceIn(0, CHART_MAX_MINUTE).toFloat() / CHART_MAX_MINUTE)
+        fun xOf(timeSec: Int): Float =
+            plotLeft + plotWidth * (timeSec.coerceIn(0, LOG_MAX_DURATION_SECONDS).toFloat() / LOG_MAX_DURATION_SECONDS.toFloat())
         fun yOf(strokes: Int): Float = plotBottom - plotHeight * (strokes.coerceAtLeast(0).toFloat() / axisMax)
 
         // 横向网格线 + 纵轴刻度（0 / 中间值 / 最大值）
@@ -151,9 +152,9 @@ internal fun LogLineChart(
             )
         }
 
-        // 纵向网格线 + 横轴刻度 5 / 10 / 15 / 20 分钟
-        CHART_X_TICKS.forEach { minute ->
-            val x = xOf(minute)
+        // 纵向网格线 + 横轴刻度 5 / 10 / 15 / 20 分钟（按分钟换算成秒定位）
+        CHART_X_TICK_MINUTES.forEach { minute ->
+            val x = xOf(minute * 60)
             drawLine(
                 color = gridColor,
                 start = Offset(x, plotTop),
@@ -177,11 +178,11 @@ internal fun LogLineChart(
 
         // 逐条折线：先连线，再画点，再标下数值
         seriesList.forEach { series ->
-            val sorted = series.points.sortedBy { it.minute }
+            val sorted = series.points.sortedBy { it.timeSec }
             if (sorted.size >= 2) {
                 val path = Path()
                 sorted.forEachIndexed { index, point ->
-                    val x = xOf(point.minute)
+                    val x = xOf(point.timeSec)
                     val y = yOf(point.strokes)
                     if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
@@ -197,7 +198,7 @@ internal fun LogLineChart(
                 )
             }
             sorted.forEach { point ->
-                val x = xOf(point.minute)
+                val x = xOf(point.timeSec)
                 val y = yOf(point.strokes)
                 drawMarkerShape(
                     marker = series.marker,

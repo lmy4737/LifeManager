@@ -98,7 +98,7 @@ internal fun LogInfoRow(
     }
 }
 
-/** 刺激强度小徽标（胶囊）：如「视觉刺激 · 中」 */
+/** 外界刺激强度小徽标（胶囊）：如「刺激强度 · 中」 */
 @Composable
 internal fun StimulusBadge(
     text: String,

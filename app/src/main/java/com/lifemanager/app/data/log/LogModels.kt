@@ -4,31 +4,24 @@ package com.lifemanager.app.data.log
  * 私密时长记录（log）模块的数据模型与校验规则。
  * 纯 Kotlin，不依赖 Android / Compose，便于单元测试。
  *
- * 记录结构：一条 [LogSession] 对应 1..4 个 [LogStage]（每 5 分钟一个阶段，0–5 / 5–10 / 10–15 / 15–20 分钟）。
- * 时长按阶段计：有效计时秒数只能是 300 / 600 / 900 / 1200（5 / 10 / 15 / 20 分钟），
- * 阶段结束秒数 = 阶段序号 × 300，记录时长 = 最后一个阶段的结束秒数，总下数 = 各阶段下数之和。
+ * 记录结构：一条 [LogSession] 对应 1..[LOG_MAX_STAGES] 个 [LogStage]。
+ * 阶段不是固定 5 分钟一段，而是由用户在计时中手动点「继续」划分（按自己的体感决定阶段长短），
+ * 每个阶段记录「这一阶段结束时的累计有效计时秒数」与该阶段的下数：
+ * 结束秒数在 1..1200 秒之间且严格递增，记录时长 = 最后一个阶段的结束秒数，总下数 = 各阶段下数之和。
+ * 20 分钟（1200 秒）为总上限，到点强制结束（[EndReason.TIME_LIMIT]）。
  */
 
-/** 单个阶段的时长（秒）：5 分钟 */
-const val LOG_STAGE_SECONDS = 300
+/** 最多阶段数（防异常的上限；实际由 20 分钟总时长与体感分段决定） */
+const val LOG_MAX_STAGES = 20
 
-/** 最多 4 个阶段（总上限 20 分钟） */
-const val LOG_MAX_STAGES = 4
-
-/** 有效计时上限（秒） */
-const val LOG_MAX_DURATION_SECONDS = LOG_STAGE_SECONDS * LOG_MAX_STAGES
+/** 有效计时上限（秒）：20 分钟 */
+const val LOG_MAX_DURATION_SECONDS = 1200
 
 /** 下数最多 5 位数字 */
 const val LOG_MAX_STROKES_DIGITS = 5
 
 /** 单阶段下数上限（5 位数最大值） */
 const val LOG_MAX_STROKES = 99_999
-
-/** 外界刺激类型（单选）：视觉刺激 / 心理刺激 */
-enum class StimulusType(val label: String) {
-    VISUAL("视觉刺激"),
-    PSYCHOLOGICAL("心理刺激"),
-}
 
 /** 外界刺激强度（单选）：低 / 中 / 高 */
 enum class StimulusLevel(val label: String) {
@@ -47,9 +40,9 @@ enum class EndReason {
  * 一次记录（sessions 表的一行，不含阶段明细）。
  * - [startedAt]：开始时间（墙钟毫秒，统计时按它归属本地自然日）
  * - [endedAt]：结束时间（墙钟毫秒，点「完成」保存时的时间）
- * - [durationSec]：有效计时秒数（300 / 600 / 900 / 1200）
+ * - [durationSec]：有效计时秒数（1..1200，= 最后阶段的结束秒数）
  * - [ejaculated]：本次是否射精（射了 / 没射）
- * - [stageCount]：阶段数（1..4）
+ * - [stageCount]：阶段数（1..[LOG_MAX_STAGES]）
  * - [totalStrokes]：各阶段下数之和
  */
 data class LogSession(
@@ -57,7 +50,6 @@ data class LogSession(
     val startedAt: Long,
     val endedAt: Long,
     val durationSec: Int,
-    val stimulationType: StimulusType,
     val stimulationLevel: StimulusLevel,
     val ejaculated: Boolean,
     val endReason: EndReason,
@@ -68,8 +60,8 @@ data class LogSession(
 
 /**
  * 某个阶段的下数（stages 表的一行）。
- * - [stageIndex]：阶段序号 1..4
- * - [endSec]：该阶段结束秒数 = 阶段序号 × 300（300 / 600 / 900 / 1200）
+ * - [stageIndex]：阶段序号 1..N（从 1 连续）
+ * - [endSec]：该阶段结束时的累计有效计时秒数（1..1200，严格晚于上一阶段，不要求是 5 分钟倍数）
  * - [strokes]：该阶段下数（≥ 0）
  */
 data class LogStage(
@@ -89,7 +81,6 @@ data class LogRecord(
     val startedAt: Long get() = session.startedAt
     val endedAt: Long get() = session.endedAt
     val durationSec: Int get() = session.durationSec
-    val stimulationType: StimulusType get() = session.stimulationType
     val stimulationLevel: StimulusLevel get() = session.stimulationLevel
     val ejaculated: Boolean get() = session.ejaculated
     val endReason: EndReason get() = session.endReason
@@ -115,7 +106,6 @@ data class LogStageDraft(
 data class LogRecordDraft(
     val startedAt: Long,
     val endedAt: Long,
-    val stimulationType: StimulusType,
     val stimulationLevel: StimulusLevel,
     val ejaculated: Boolean,
     val endReason: EndReason,
@@ -129,16 +119,19 @@ data class LogSnapshot(
 
 /**
  * 校验阶段草稿（saveRecord 用）：
- * - 阶段数 1..4，阶段序号必须从 1 连续（1、2、3……）
- * - 阶段结束秒数必须 = 序号 × 300（落在 5 分钟节点上）
+ * - 阶段数 1..[LOG_MAX_STAGES]，阶段序号必须从 1 连续（1、2、3……）
+ * - 阶段结束秒数（累计有效秒数）必须在 1..1200 之间，并严格晚于上一阶段
  * - 下数必须是 0..99999 的整数
  */
 fun validateLogStageDrafts(stages: List<LogStageDraft>) {
     require(stages.size in 1..LOG_MAX_STAGES) { "阶段数需要在 1 到 $LOG_MAX_STAGES 之间" }
+    var previousEndSec = 0
     stages.forEachIndexed { index, stage ->
         val expectedIndex = index + 1
         require(stage.stageIndex == expectedIndex) { "阶段序号必须从 1 连续" }
-        require(stage.endSec == expectedIndex * LOG_STAGE_SECONDS) { "阶段结束时间必须是 5 分钟节点" }
+        require(stage.endSec in 1..LOG_MAX_DURATION_SECONDS) { "阶段结束时间必须在 1 秒到 20 分钟之间" }
+        require(stage.endSec > previousEndSec) { "阶段结束时间必须晚于上一阶段" }
+        previousEndSec = stage.endSec
         require(stage.strokes >= 0) { "下数不能为负数" }
         require(stage.strokes <= LOG_MAX_STROKES) { "下数最多 $LOG_MAX_STROKES_DIGITS 位" }
     }
@@ -147,15 +140,13 @@ fun validateLogStageDrafts(stages: List<LogStageDraft>) {
 /**
  * 校验一条待保存草稿：
  * 结束时间不能早于开始时间；阶段规则见 [validateLogStageDrafts]；
- * 到点自动结束（[EndReason.TIME_LIMIT]）只允许 4 个阶段、共 20 分钟（1200 秒）。
+ * 到点自动结束（[EndReason.TIME_LIMIT]）要求最后一个阶段的结束秒数正好是 20 分钟（1200 秒）。
  */
 fun validateLogDraft(draft: LogRecordDraft) {
     require(draft.endedAt >= draft.startedAt) { "结束时间不能早于开始时间" }
     validateLogStageDrafts(draft.stages)
     if (draft.endReason == EndReason.TIME_LIMIT) {
-        require(draft.stages.size == LOG_MAX_STAGES && draft.stages.last().endSec == LOG_MAX_DURATION_SECONDS) {
-            "到点自动结束只允许 4 个阶段、20 分钟"
-        }
+        require(draft.stages.last().endSec == LOG_MAX_DURATION_SECONDS) { "到点自动结束的时长必须是 20 分钟" }
     }
 }
 
@@ -181,8 +172,6 @@ fun validateLogRecord(record: LogRecord) {
     val total = stages.sumOf { it.strokes }
     require(session.totalStrokes == total) { "总下数必须等于各阶段下数之和" }
     if (session.endReason == EndReason.TIME_LIMIT) {
-        require(session.stageCount == LOG_MAX_STAGES && session.durationSec == LOG_MAX_DURATION_SECONDS) {
-            "到点自动结束只允许 4 个阶段、20 分钟"
-        }
+        require(session.durationSec == LOG_MAX_DURATION_SECONDS) { "到点自动结束的时长必须是 20 分钟" }
     }
 }

@@ -1,9 +1,5 @@
 package com.lifemanager.app.data.log
 
-import java.time.Instant
-import java.time.ZoneId
-import java.util.Locale
-
 /**
  * 私密时长记录模块的格式化工具（纯函数，不依赖 Compose，便于单测）。
  */
@@ -13,14 +9,26 @@ fun formatTimerText(totalSeconds: Int): String {
     val seconds = totalSeconds.coerceAtLeast(0)
     val minutes = seconds / 60
     val rest = seconds % 60
-    return String.format(Locale.ROOT, "%02d:%02d", minutes, rest)
+    return String.format(java.util.Locale.ROOT, "%02d:%02d", minutes, rest)
 }
 
-/** 时长显示：如「15 分钟」（有效计时秒数按 5 分钟一个阶段计，300/600/900/1200） */
-fun formatDurationMinutes(durationSec: Int): String = "${durationSec / 60} 分钟"
+/**
+ * 时长显示（按实际有效计时秒数）：
+ * 45 秒 → 「45 秒」；300 秒 → 「5 分钟」；65 秒 → 「1 分 5 秒」；1200 秒 → 「20 分钟」。
+ */
+fun formatDurationText(durationSec: Int): String {
+    val total = durationSec.coerceAtLeast(0)
+    val minutes = total / 60
+    val rest = total % 60
+    return when {
+        minutes == 0 -> "$total 秒"
+        rest == 0 -> "$minutes 分钟"
+        else -> "$minutes 分 $rest 秒"
+    }
+}
 
-/** 刺激强度显示：如「视觉刺激 · 中」 */
-fun formatStimulusText(type: StimulusType, level: StimulusLevel): String = "${type.label} · ${level.label}"
+/** 外界刺激强度显示：如「刺激强度 · 中」 */
+fun formatStimulusLevel(level: StimulusLevel): String = "刺激强度 · ${level.label}"
 
 /** 阶段数显示：如「3 个阶段」 */
 fun formatStageCount(stageCount: Int): String = "$stageCount 个阶段"
@@ -31,12 +39,13 @@ fun formatEjaculated(ejaculated: Boolean): String = if (ejaculated) "射了" els
 /** 总下数显示：如「总下数 128」 */
 fun formatTotalStrokes(totalStrokes: Int): String = "总下数 $totalStrokes"
 
-/** 某阶段的累计时间描述：如「0–5 分钟 · 累计 5:00」（累计分钟不补零，秒补足两位） */
-fun formatStageRangeText(stageIndex: Int, endSec: Int): String {
-    val startMinutes = (stageIndex - 1) * (LOG_STAGE_SECONDS / 60)
-    val endMinutes = endSec / 60
-    val restSeconds = String.format(Locale.ROOT, "%02d", endSec % 60)
-    return "$startMinutes–$endMinutes 分钟 · 累计 $endMinutes:$restSeconds"
+/**
+ * 某个阶段的起止与用时描述：如「累计 05:00 · 本阶段 5 分钟」。
+ * [startSec] 是上一阶段结束的累计秒数（第 1 阶段为 0），[endSec] 是该阶段结束的累计秒数。
+ */
+fun formatStageRangeText(startSec: Int, endSec: Int): String {
+    val stageDuration = (endSec - startSec).coerceAtLeast(0)
+    return "累计 ${formatTimerText(endSec)} · 本阶段 ${formatDurationText(stageDuration)}"
 }
 
 /**
@@ -47,13 +56,13 @@ fun formatStageRangeText(stageIndex: Int, endSec: Int): String {
 fun formatStartedAtTime(
     epochMillis: Long,
     timeFormat24h: Boolean,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
 ): String {
-    val local = Instant.ofEpochMilli(epochMillis).atZone(zone)
+    val local = java.time.Instant.ofEpochMilli(epochMillis).atZone(zone)
     val date = "${local.year}年${local.monthValue}月${local.dayOfMonth}日"
-    val minute = String.format(Locale.ROOT, "%02d", local.minute)
+    val minute = String.format(java.util.Locale.ROOT, "%02d", local.minute)
     return if (timeFormat24h) {
-        val hour = String.format(Locale.ROOT, "%02d", local.hour)
+        val hour = String.format(java.util.Locale.ROOT, "%02d", local.hour)
         "$date $hour:$minute"
     } else {
         val ampm = if (local.hour < 12) "上午" else "下午"

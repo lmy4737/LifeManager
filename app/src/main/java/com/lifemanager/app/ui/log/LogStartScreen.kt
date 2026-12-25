@@ -29,7 +29,7 @@ import com.lifemanager.app.ui.theme.Dimens
  * 右上角一个小胶囊入口「自慰记录」进入记录列表。按用户要求不放 PageHeader、不加别的按钮。
  *
  * 点「开始自慰」先弹「开始记录」说明弹窗：左「结束」= 放弃本次（不保存、留在主页）；
- * 右「继续」= 立刻开始第 1 阶段计时（进入计时页，显示 00:00）。
+ * 右「继续」= 立刻开始第 1 阶段计时（进入计时页，显示 00:00）；阶段由用户在计时页手动点「继续」划分。
  */
 @Composable
 internal fun LogStartPage(
@@ -78,7 +78,7 @@ internal fun LogStartPage(
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = "最长 20 分钟，每 5 分钟提醒一次；填写数据时计时暂停",
+                text = "最长 20 分钟；填写数据时计时暂停",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

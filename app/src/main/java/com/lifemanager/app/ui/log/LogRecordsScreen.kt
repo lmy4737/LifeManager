@@ -27,11 +27,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import com.lifemanager.app.data.log.EndReason
 import com.lifemanager.app.data.log.LogRecord
-import com.lifemanager.app.data.log.formatDurationMinutes
+import com.lifemanager.app.data.log.formatDurationText
 import com.lifemanager.app.data.log.formatEjaculated
 import com.lifemanager.app.data.log.formatStageCount
 import com.lifemanager.app.data.log.formatStartedAtTime
-import com.lifemanager.app.data.log.formatStimulusText
+import com.lifemanager.app.data.log.formatStimulusLevel
 import com.lifemanager.app.data.log.formatTotalStrokes
 import com.lifemanager.app.ui.components.EmptyState
 import com.lifemanager.app.ui.components.Footnote
@@ -52,7 +52,7 @@ internal fun parseLogIdList(raw: String): List<Long> =
 
 /**
  * 自慰记录列表页（SubPageScaffold 标题「自慰记录」，返回回开始页）：
- * - 按开始时间倒序显示全部记录，卡片像游戏战绩卡片：开始时间、时长、刺激强度、阶段数、射没射、总下数
+ * - 按开始时间倒序显示全部记录，卡片像游戏战绩卡片：开始时间、时长、刺激强度（低/中/高）、阶段数、射没射、总下数
  * - 紧接 PageHeader 的右对齐一行放「对比」「统计」小胶囊入口（不改 SubPageScaffold）
  * - 点「对比」进入多选模式：每条记录可勾选（选中用高亮边框 + 勾选框区分，纯灰度），
  *   选 2–4 条后点「开始对比」进对比页；超过 4 条弹提示；「取消多选」回普通列表
@@ -174,7 +174,7 @@ internal fun LogRecordsPage(
                         }
                     }
                     if (!multiSelect) {
-                        Footnote("时长按 5 分钟一个阶段计（5 / 10 / 15 / 20 分钟）；开始时间跟随设置的 12 / 24 小时制。")
+                        Footnote("时长按实际有效计时时间显示；开始时间跟随设置的 12 / 24 小时制。")
                     }
                 }
             }
@@ -184,7 +184,7 @@ internal fun LogRecordsPage(
 
 /**
  * 一条记录的战绩卡片：纯黑白灰、液态玻璃。
- * 顶部：开始时间 + 刺激强度胶囊；中间三格：时长 / 阶段数 / 结果；底部：总下数 +（到点自动结束标注）。
+ * 顶部：开始时间 + 刺激强度（低/中/高）胶囊；中间三格：时长 / 阶段数 / 结果；底部：总下数 +（到点自动结束标注）。
  * 多选模式下左侧显示勾选框，选中时卡片外圈加粗高亮边框（纯灰度）。
  */
 @Composable
@@ -231,14 +231,14 @@ private fun LogRecordCard(
                 modifier = Modifier.weight(1f),
             )
             StimulusBadge(
-                text = formatStimulusText(session.stimulationType, session.stimulationLevel),
+                text = formatStimulusLevel(session.stimulationLevel),
             )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
         ) {
-            ScoreCell(label = "时长", value = formatDurationMinutes(session.durationSec), modifier = Modifier.weight(1f))
+            ScoreCell(label = "时长", value = formatDurationText(session.durationSec), modifier = Modifier.weight(1f))
             ScoreCell(label = "阶段数", value = formatStageCount(session.stageCount), modifier = Modifier.weight(1f))
             ScoreCell(label = "结果", value = formatEjaculated(session.ejaculated), modifier = Modifier.weight(1f))
         }

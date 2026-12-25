@@ -1,13 +1,12 @@
 package com.lifemanager.app.log
 
 import com.lifemanager.app.data.log.StimulusLevel
-import com.lifemanager.app.data.log.StimulusType
-import com.lifemanager.app.data.log.formatDurationMinutes
+import com.lifemanager.app.data.log.formatDurationText
 import com.lifemanager.app.data.log.formatEjaculated
 import com.lifemanager.app.data.log.formatStageCount
 import com.lifemanager.app.data.log.formatStageRangeText
 import com.lifemanager.app.data.log.formatStartedAtTime
-import com.lifemanager.app.data.log.formatStimulusText
+import com.lifemanager.app.data.log.formatStimulusLevel
 import com.lifemanager.app.data.log.formatTimerText
 import com.lifemanager.app.data.log.formatTotalStrokes
 import org.junit.Assert.assertEquals
@@ -38,26 +37,34 @@ class LogFormatTest {
     }
 
     @Test
-    fun formatDurationMinutes_stageBased() {
-        assertEquals("5 分钟", formatDurationMinutes(300))
-        assertEquals("10 分钟", formatDurationMinutes(600))
-        assertEquals("15 分钟", formatDurationMinutes(900))
-        assertEquals("20 分钟", formatDurationMinutes(1200))
+    fun formatDurationText_actualSeconds() {
+        assertEquals("0 秒", formatDurationText(0))
+        assertEquals("1 秒", formatDurationText(1))
+        assertEquals("45 秒", formatDurationText(45))
+        assertEquals("59 秒", formatDurationText(59))
+        assertEquals("1 分钟", formatDurationText(60))
+        assertEquals("5 分钟", formatDurationText(300))
+        assertEquals("1 分 5 秒", formatDurationText(65))
+        assertEquals("2 分 23 秒", formatDurationText(143))
+        assertEquals("15 分钟", formatDurationText(900))
+        assertEquals("19 分 59 秒", formatDurationText(1199))
+        assertEquals("20 分钟", formatDurationText(1200))
+        assertEquals("0 秒", formatDurationText(-3))
     }
 
     @Test
-    fun formatStimulusText_typeAndLevel() {
-        assertEquals("视觉刺激 · 中", formatStimulusText(StimulusType.VISUAL, StimulusLevel.MEDIUM))
-        assertEquals("心理刺激 · 低", formatStimulusText(StimulusType.PSYCHOLOGICAL, StimulusLevel.LOW))
-        assertEquals("视觉刺激 · 高", formatStimulusText(StimulusType.VISUAL, StimulusLevel.HIGH))
-        assertEquals("心理刺激 · 中", formatStimulusText(StimulusType.PSYCHOLOGICAL, StimulusLevel.MEDIUM))
+    fun formatStimulusLevel_onlyLOWMEDIUMHIGH() {
+        assertEquals("刺激强度 · 低", formatStimulusLevel(StimulusLevel.LOW))
+        assertEquals("刺激强度 · 中", formatStimulusLevel(StimulusLevel.MEDIUM))
+        assertEquals("刺激强度 · 高", formatStimulusLevel(StimulusLevel.HIGH))
+        assertEquals(listOf("低", "中", "高"), StimulusLevel.entries.map { it.label })
     }
 
     @Test
     fun formatStageCount_ejaculated_totalStrokes() {
         assertEquals("1 个阶段", formatStageCount(1))
         assertEquals("3 个阶段", formatStageCount(3))
-        assertEquals("4 个阶段", formatStageCount(4))
+        assertEquals("12 个阶段", formatStageCount(12))
         assertEquals("射了", formatEjaculated(true))
         assertEquals("没射", formatEjaculated(false))
         assertEquals("总下数 0", formatTotalStrokes(0))
@@ -65,11 +72,13 @@ class LogFormatTest {
     }
 
     @Test
-    fun formatStageRangeText_stageCumulativeTime() {
-        assertEquals("0–5 分钟 · 累计 5:00", formatStageRangeText(1, 300))
-        assertEquals("5–10 分钟 · 累计 10:00", formatStageRangeText(2, 600))
-        assertEquals("10–15 分钟 · 累计 15:00", formatStageRangeText(3, 900))
-        assertEquals("15–20 分钟 · 累计 20:00", formatStageRangeText(4, 1200))
+    fun formatStageRangeText_cumulativeAndThisStageDuration() {
+        assertEquals("累计 05:00 · 本阶段 5 分钟", formatStageRangeText(0, 300))
+        assertEquals("累计 10:00 · 本阶段 1 分 28 秒", formatStageRangeText(512, 600))
+        assertEquals("累计 00:45 · 本阶段 45 秒", formatStageRangeText(0, 45))
+        assertEquals("累计 01:05 · 本阶段 1 分 5 秒", formatStageRangeText(0, 65))
+        assertEquals("累计 20:00 · 本阶段 1 分钟", formatStageRangeText(1140, 1200))
+        assertEquals("累计 00:10 · 本阶段 0 秒", formatStageRangeText(15, 10)) // 异常输入兜底不为负
     }
 
     @Test
