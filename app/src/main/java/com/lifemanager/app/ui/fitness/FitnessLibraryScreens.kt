@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,6 +26,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,7 +72,7 @@ internal fun ExerciseLibraryPage(
         PageContainer(modifier = Modifier.padding(inner)) {
             PageHeader(
                 title = "动作库",
-                subtitle = "把常练的动作收在这里；图片和备注帮你认动作，默认数值在添加到计划某天时会自动带入。",
+                subtitle = "把常练的动作收在这里；每个动作最多 ${FitnessRepository.MAX_EXERCISE_IMAGES} 张图片，搭配备注帮你认动作，默认数值在添加到计划某天时会自动带入。",
             )
 
             when {
@@ -90,7 +93,7 @@ internal fun ExerciseLibraryPage(
                             )
                         }
                     }
-                    Footnote("点「编辑」可以改名字、图片、备注和默认数值；删除动作会同时把它从所有计划的安排里移除。")
+                    Footnote("点「编辑」可以改名字、图片、备注和默认数值；点动作缩略图可以查看它的全部图片；删除动作会同时把它从所有计划的安排里移除。")
                 }
             }
 
@@ -121,7 +124,7 @@ internal fun ExerciseLibraryPage(
     }
 }
 
-/** 动作库里的一张动作卡片：缩略图 + 名字 + 备注（最多 2 行）+ 编辑 / 删除入口 */
+/** 动作库里的一张动作卡片：封面缩略图（带「＋N」多图角标，点开可看全部图片）+ 名字 + 备注（最多 2 行）+ 编辑 / 删除入口 */
 @Composable
 private fun ExerciseCard(
     repository: FitnessRepository,
@@ -129,6 +132,8 @@ private fun ExerciseCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    var showImages by rememberSaveable { mutableStateOf(false) }
+    val images = exercise.imageFiles
     SectionCard {
         Row(
             modifier = Modifier
@@ -137,7 +142,16 @@ private fun ExerciseCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Dimens.gapMd),
         ) {
-            ExerciseThumb(repository = repository, fileName = exercise.imageFile)
+            ExerciseThumb(
+                repository = repository,
+                fileName = exercise.coverImageFile,
+                moreCount = (images.size - 1).coerceAtLeast(0),
+                modifier = if (images.isNotEmpty()) {
+                    Modifier.clickable { showImages = true }
+                } else {
+                    Modifier
+                },
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(Dimens.gapXs),
@@ -172,15 +186,25 @@ private fun ExerciseCard(
             )
         }
     }
+    if (showImages && images.isNotEmpty()) {
+        ExerciseImagesDialog(
+            repository = repository,
+            title = "「${exercise.name}」的图片（${images.size} 张）",
+            files = images,
+            onDismiss = { showImages = false },
+        )
+    }
 }
 
 /**
  * 添加 / 编辑动作页（[exercise] 为 null 表示新增）：
- * 名称（必填、不能同名）、图片（选择 / 更换 + 预览 + 移除）、文字备注（多行）、
- * 默认数值（重量 kg / 次数 / 组数，都可留空）、底部「保存」。
+ * 名称（必填、不能同名）、图片（最多 [FitnessRepository.MAX_EXERCISE_IMAGES] 张：方格缩略图 +「＋ 添加图片」、
+ * 点图放大预览、单张可移除）、文字备注（多行）、默认数值（重量 kg / 次数 / 组数，都可留空）、底部「保存」。
  *
- * 图片选择后立刻压缩复制到 App 私有目录并预览；保存时随动作一起入库；
- * 没保存就返回会顺手删掉这次刚复制进来、还没入库的新图片（原图不动）。
+ * 图片选择后立刻压缩复制到 App 私有目录并进入预览列表；保存时随动作一起入库（编辑时按最终列表重写图片记录，
+ * 已移除的旧图文件由仓库在保存成功后删除）；
+ * 没保存就返回会顺手删掉这次刚复制进来、还没入库的新图片（原图不动）；编辑途中移除已入库的旧图但最后没保存，
+ * 旧图文件原样保留、数据库记录也不变。
  */
 @Composable
 internal fun ExerciseEditPage(
@@ -206,15 +230,21 @@ internal fun ExerciseEditPage(
     var setsText by rememberSaveable(exercise?.id) {
         mutableStateOf(exercise?.defaultSets?.toString() ?: "")
     }
-    // 空串表示「这次还没选新图」；选图成功后存新图片文件名
-    var pickedImage by rememberSaveable(exercise?.id) { mutableStateOf("") }
-    var removedImage by rememberSaveable(exercise?.id) { mutableStateOf(false) }
+    val originalImages = exercise?.imageFiles ?: emptyList()
+    // 当前编辑中的图片列表（已入库的旧图 + 本次新选的图，按展示顺序）
+    var images by rememberSaveable(
+        exercise?.id,
+        stateSaver = listSaver<List<String>, String>(
+            save = { it.toList() },
+            restore = { it.toList() },
+        ),
+    ) { mutableStateOf(originalImages) }
+    // 正在放大预览的图片文件名（空串表示没有打开预览）
+    var previewFile by rememberSaveable(exercise?.id) { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val savedFlag = remember(exercise?.id) { booleanArrayOf(false) }
-
-    val originalImage = exercise?.imageFile
-    val displayedImage = pickedImage.takeIf { it.isNotEmpty() }
-        ?: if (removedImage) null else originalImage
+    // 本次刚复制进来、还没入库的新图片：保存失败或没保存就返回时要清掉
+    val pendingImages = images.filter { it !in originalImages }
 
     val trimmedName = name.trim()
     val duplicateName = trimmedName.isNotEmpty() &&
@@ -231,35 +261,42 @@ internal fun ExerciseEditPage(
         if (uri != null) {
             scope.launch {
                 val imported = repository.importImage(uri)
-                if (imported == null) {
-                    Toast.makeText(context, "图片读取失败，请换一张试试", Toast.LENGTH_SHORT).show()
-                } else {
-                    val previous = pickedImage
-                    pickedImage = imported
-                    removedImage = false
-                    if (previous.isNotEmpty() && previous != imported) {
-                        repository.discardImage(previous)
+                when {
+                    imported == null -> Toast.makeText(
+                        context,
+                        "图片读取失败，请换一张试试",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    images.size >= FitnessRepository.MAX_EXERCISE_IMAGES -> {
+                        repository.discardImage(imported)
+                        Toast.makeText(
+                            context,
+                            "最多添加 ${FitnessRepository.MAX_EXERCISE_IMAGES} 张图片",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
+                    else -> images = images + imported
                 }
             }
         }
     }
 
-    val removeImage: () -> Unit = {
-        val previous = pickedImage
-        pickedImage = ""
-        if (previous.isNotEmpty()) {
-            scope.launch { repository.discardImage(previous) }
+    val removeImage: (String) -> Unit = { file ->
+        if (!saving) {
+            images = images.filterNot { it == file }
+            if (previewFile == file) previewFile = ""
+            // 本次刚选的新图还没入库，移除时直接删掉；已入库的旧图等保存成功后再由仓库删
+            if (file !in originalImages) {
+                scope.launch { repository.discardImage(file) }
+            }
         }
-        if (originalImage != null) removedImage = true
     }
 
     // 返回：保存中先忽略；没保存就离开时，删掉本次刚复制进来还没入库的新图片
     val handleBack: () -> Unit = {
         if (!saving) {
-            val pending = pickedImage
-            if (pending.isNotEmpty() && !savedFlag[0]) {
-                repository.discardImageNow(pending)
+            if (!savedFlag[0]) {
+                pendingImages.forEach { repository.discardImageNow(it) }
             }
             onBack()
         }
@@ -273,15 +310,14 @@ internal fun ExerciseEditPage(
             val weight = parseWeightKg(weightText)
             val reps = parsePositiveInt(repsText)
             val sets = parsePositiveInt(setsText)
-            val picked = pickedImage.takeIf { it.isNotEmpty() }
-            val shouldRemove = removedImage
+            val finalImages = images
             scope.launch {
                 val result = runCatching {
                     if (target == null) {
                         repository.addExercise(
                             name = trimmedName,
                             note = cleanNote,
-                            imageFile = picked,
+                            imageFiles = finalImages,
                             defaultWeightKg = weight,
                             defaultSets = sets,
                             defaultReps = reps,
@@ -295,10 +331,8 @@ internal fun ExerciseEditPage(
                             defaultSets = sets,
                             defaultReps = reps,
                         )
-                        if (picked != null) {
-                            repository.setExerciseImage(target.id, picked)
-                        } else if (shouldRemove) {
-                            repository.removeExerciseImage(target.id)
+                        if (finalImages != originalImages) {
+                            repository.setExerciseImages(target.id, finalImages)
                         }
                     }
                     Unit
@@ -327,7 +361,7 @@ internal fun ExerciseEditPage(
         PageContainer(modifier = Modifier.padding(inner)) {
             PageHeader(
                 title = if (isNew) "添加动作" else "编辑动作",
-                subtitle = "名称必填；图片、备注和默认数值都可以先留空，之后随时再改。",
+                subtitle = "名称必填；图片（最多 ${FitnessRepository.MAX_EXERCISE_IMAGES} 张）、备注和默认数值都可以先留空，之后随时再改。",
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(Dimens.gapXs)) {
@@ -352,61 +386,59 @@ internal fun ExerciseEditPage(
             }
 
             Text(
-                text = "图片（可选）",
+                text = "图片（可选，最多 ${FitnessRepository.MAX_EXERCISE_IMAGES} 张，点图片可放大）",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val preview = rememberFitnessImage(
-                repository = repository,
-                fileName = displayedImage,
-                maxEdgePx = FITNESS_PREVIEW_DECODE_EDGE_PX,
-            )
-            if (preview.bitmap != null) {
-                Image(
-                    bitmap = preview.bitmap,
-                    contentDescription = "动作图片预览",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(Dimens.imagePreviewHeight)
-                        .clip(MaterialTheme.shapes.medium),
-                )
-            } else {
+            if (images.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(Dimens.imagePreviewHeight)
-                        .frostedGlass(MaterialTheme.shapes.medium),
+                        .frostedGlass(MaterialTheme.shapes.medium)
+                        .clickable(enabled = !saving) { imagePicker.launch(arrayOf("image/*")) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = when {
-                            displayedImage == null -> "还没有图片"
-                            preview.loading -> "正在读取图片…"
-                            else -> "图片无法显示，请重新选择"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "＋ 添加图片",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
-            ) {
-                AppButton(
-                    text = if (displayedImage != null) "更换图片" else "选择图片",
-                    onClick = { imagePicker.launch(arrayOf("image/*")) },
-                    enabled = !saving,
-                    modifier = Modifier.weight(1f),
-                )
-                if (displayedImage != null) {
-                    AppButton(
-                        text = "移除图片",
-                        onClick = removeImage,
-                        enabled = !saving,
-                        modifier = Modifier.weight(1f),
-                    )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
+                ) {
+                    images.forEach { file ->
+                        key(file) {
+                            ExerciseImageEditTile(
+                                repository = repository,
+                                fileName = file,
+                                enabled = !saving,
+                                onPreview = { previewFile = file },
+                                onRemove = { removeImage(file) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (images.size < FitnessRepository.MAX_EXERCISE_IMAGES) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .frostedGlass(MaterialTheme.shapes.medium)
+                                .clickable(enabled = !saving) { imagePicker.launch(arrayOf("image/*")) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "＋ 添加图片",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -482,6 +514,70 @@ internal fun ExerciseEditPage(
             )
             Footnote("默认数值不会显示在动作卡片上；把动作加到计划某天时会自动带入，修改这里也会同步更新各天里跟随默认值的安排（单独改过的天不受影响）。")
         }
+    }
+
+    if (previewFile.isNotEmpty() && previewFile in images) {
+        ExerciseImagesDialog(
+            repository = repository,
+            title = "图片预览",
+            files = listOf(previewFile),
+            onDismiss = { previewFile = "" },
+        )
+    }
+}
+
+/**
+ * 编辑页里的一张已选图片方格：正方形（随所在 Row 的 weight 等比），缩略图裁切填满、点图放大预览；
+ * 右下角叠一个「移除」小按钮；读取中或图片损坏时显示占位文案。
+ */
+@Composable
+private fun ExerciseImageEditTile(
+    repository: FitnessRepository,
+    fileName: String,
+    enabled: Boolean,
+    onPreview: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val preview = rememberFitnessImage(
+        repository = repository,
+        fileName = fileName,
+        maxEdgePx = FITNESS_TILE_DECODE_EDGE_PX,
+    )
+    Box(modifier = modifier.aspectRatio(1f)) {
+        if (preview.bitmap != null) {
+            Image(
+                bitmap = preview.bitmap,
+                contentDescription = "动作图片",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(enabled = enabled, onClick = onPreview),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .frostedGlass(MaterialTheme.shapes.medium)
+                    .clickable(enabled = enabled, onClick = onPreview),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (preview.loading) "读取中…" else "无法显示",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        SmallGlassButton(
+            text = "移除",
+            onClick = onRemove,
+            enabled = enabled,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(Dimens.gapXs),
+        )
     }
 }
 

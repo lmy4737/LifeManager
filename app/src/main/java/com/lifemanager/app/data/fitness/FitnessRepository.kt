@@ -30,7 +30,8 @@ import java.util.Locale
  *   关闭 → 只改这一天并标记为「单独设置」，动作默认值和其他天都不变。
  * - 在动作编辑页直接修改默认数值，也会同步更新该动作所有「跟随默认值」的已有条目；单独设置过的条目不受影响。
  * - 同一计划同一天不允许重复添加同一个动作；不同天可以添加同一个动作。
- * - 删除动作：数据库级联删除它出现在所有计划里的条目，并删除它的图片文件；动作库以外的计划不受影响。
+ * - 每个动作最多 [MAX_EXERCISE_IMAGES] 张图片，按添加顺序展示；删除动作会级联删除它的图片记录并清理图片文件。
+ * - 删除动作：数据库级联删除它出现在所有计划里的条目和图片记录，并删除它的全部图片文件；动作库以外的计划不受影响。
  * - 删除计划：数据库级联删除它的全部条目，动作库不受影响。
  * - 移除某天条目：只删该条目，不删动作。
  *
@@ -81,12 +82,13 @@ class FitnessRepository(
     /**
      * 新增动作，返回新动作 id。
      * 名称去空格后不能为空，且不能与已有动作同名（不区分大小写）；备注空白按 null；
+     * [imageFiles] 为已落盘的图片文件名列表（最多 [MAX_EXERCISE_IMAGES] 张、不重复，按展示顺序）；
      * 默认数值均可空，传了就必须合法（重量有限且 ≥ 0，组数/次数为正整数）。
      */
     suspend fun addExercise(
         name: String,
         note: String? = null,
-        imageFile: String? = null,
+        imageFiles: List<String> = emptyList(),
         defaultWeightKg: Double? = null,
         defaultSets: Int? = null,
         defaultReps: Int? = null,
@@ -94,42 +96,41 @@ class FitnessRepository(
         val cleanName = requireExerciseName(name)
         val cleanNote = normalizeNote(note)
         validateDefaults(defaultWeightKg, defaultSets, defaultReps)
-        imageFile?.let { requireImageFileName(it) }
+        val cleanImages = requireImageFiles(imageFiles)
         val key = exerciseNameKey(cleanName)
-        require(!exerciseNameTaken(db, key, ignoreId = null)) { DUPLICATE_EXERCISE_MESSAGE }
-        val now = clock.millis()
-        val values = ContentValues().apply {
-            put(FitnessOpenHelper.COL_NAME, cleanName)
-            put(FitnessOpenHelper.COL_NAME_KEY, key)
-            if (cleanNote == null) putNull(FitnessOpenHelper.COL_NOTE) else put(FitnessOpenHelper.COL_NOTE, cleanNote)
-            if (imageFile == null) {
-                putNull(FitnessOpenHelper.COL_IMAGE_FILE)
-            } else {
-                put(FitnessOpenHelper.COL_IMAGE_FILE, imageFile)
+        db.inTransaction {
+            require(!exerciseNameTaken(db, key, ignoreId = null)) { DUPLICATE_EXERCISE_MESSAGE }
+            val now = clock.millis()
+            val values = ContentValues().apply {
+                put(FitnessOpenHelper.COL_NAME, cleanName)
+                put(FitnessOpenHelper.COL_NAME_KEY, key)
+                if (cleanNote == null) putNull(FitnessOpenHelper.COL_NOTE) else put(FitnessOpenHelper.COL_NOTE, cleanNote)
+                if (defaultWeightKg == null) {
+                    putNull(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG)
+                } else {
+                    put(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG, defaultWeightKg)
+                }
+                if (defaultSets == null) {
+                    putNull(FitnessOpenHelper.COL_DEFAULT_SETS)
+                } else {
+                    put(FitnessOpenHelper.COL_DEFAULT_SETS, defaultSets)
+                }
+                if (defaultReps == null) {
+                    putNull(FitnessOpenHelper.COL_DEFAULT_REPS)
+                } else {
+                    put(FitnessOpenHelper.COL_DEFAULT_REPS, defaultReps)
+                }
+                put(FitnessOpenHelper.COL_CREATED_AT, now)
+                put(FitnessOpenHelper.COL_UPDATED_AT, now)
             }
-            if (defaultWeightKg == null) {
-                putNull(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG)
-            } else {
-                put(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG, defaultWeightKg)
-            }
-            if (defaultSets == null) {
-                putNull(FitnessOpenHelper.COL_DEFAULT_SETS)
-            } else {
-                put(FitnessOpenHelper.COL_DEFAULT_SETS, defaultSets)
-            }
-            if (defaultReps == null) {
-                putNull(FitnessOpenHelper.COL_DEFAULT_REPS)
-            } else {
-                put(FitnessOpenHelper.COL_DEFAULT_REPS, defaultReps)
-            }
-            put(FitnessOpenHelper.COL_CREATED_AT, now)
-            put(FitnessOpenHelper.COL_UPDATED_AT, now)
+            val newId = db.insertOrThrow(FitnessOpenHelper.TABLE_EXERCISES, null, values)
+            insertImages(db, newId, cleanImages)
+            newId
         }
-        db.insertOrThrow(FitnessOpenHelper.TABLE_EXERCISES, null, values)
     }
 
     /**
-     * 编辑动作的名称、备注与默认数值（图片文件不在这里改，走 [setExerciseImage] / [removeExerciseImage]）。
+     * 编辑动作的名称、备注与默认数值（图片不在这里改，走 [setExerciseImages]）。
      * 规则同新增：名称非空且不能与其他动作同名（不区分大小写，改回自己原名允许）。
      * 默认数值变化时，会同步更新该动作在所有计划各天里「跟随默认值」的已有条目（单独设置过的条目不动）。
      */
@@ -188,48 +189,41 @@ class FitnessRepository(
         }
     }
 
-    /** 给动作换一张图片（[fileName] 为已落盘的图片文件名），并删掉旧图片文件；不存在该动作抛异常 */
-    suspend fun setExerciseImage(id: Long, fileName: String) {
-        requireImageFileName(fileName)
-        write { db ->
-            val exercise = exerciseOf(db, id) ?: throw IllegalArgumentException("动作不存在")
-            val oldFile = exercise.imageFile
-            if (oldFile == fileName) return@write
-            val values = ContentValues().apply {
-                put(FitnessOpenHelper.COL_IMAGE_FILE, fileName)
-                put(FitnessOpenHelper.COL_UPDATED_AT, clock.millis())
+    /**
+     * 替换动作的全部图片（[fileNames] 为已落盘的图片文件名列表，按展示顺序，最多 [MAX_EXERCISE_IMAGES] 张、不重复）：
+     * 数据库里按新列表重写该动作的图片记录，并删掉磁盘上不再被引用的旧图片文件；
+     * 列表和当前完全相同则什么都不做；动作不存在抛异常。
+     */
+    suspend fun setExerciseImages(id: Long, fileNames: List<String>) {
+        val clean = requireImageFiles(fileNames)
+        val removedFiles = write { db ->
+            db.inTransaction {
+                val exercise = exerciseOf(db, id) ?: throw IllegalArgumentException("动作不存在")
+                val oldFiles = exercise.imageFiles
+                if (oldFiles == clean) return@inTransaction emptyList<String>()
+                db.delete(
+                    FitnessOpenHelper.TABLE_EXERCISE_IMAGES,
+                    "${FitnessOpenHelper.COL_EXERCISE_ID} = ?",
+                    arrayOf(id.toString()),
+                )
+                insertImages(db, id, clean)
+                val values = ContentValues().apply {
+                    put(FitnessOpenHelper.COL_UPDATED_AT, clock.millis())
+                }
+                db.update(
+                    FitnessOpenHelper.TABLE_EXERCISES,
+                    values,
+                    "${FitnessOpenHelper.COL_ID} = ?",
+                    arrayOf(id.toString()),
+                )
+                oldFiles.filter { it !in clean }
             }
-            db.update(
-                FitnessOpenHelper.TABLE_EXERCISES,
-                values,
-                "${FitnessOpenHelper.COL_ID} = ?",
-                arrayOf(id.toString()),
-            )
-            deleteImageFile(oldFile)
         }
-    }
-
-    /** 移除动作的图片：清空图片列并删掉旧图片文件 */
-    suspend fun removeExerciseImage(id: Long) {
-        write { db ->
-            val exercise = exerciseOf(db, id) ?: throw IllegalArgumentException("动作不存在")
-            val oldFile = exercise.imageFile ?: return@write
-            val values = ContentValues().apply {
-                putNull(FitnessOpenHelper.COL_IMAGE_FILE)
-                put(FitnessOpenHelper.COL_UPDATED_AT, clock.millis())
-            }
-            db.update(
-                FitnessOpenHelper.TABLE_EXERCISES,
-                values,
-                "${FitnessOpenHelper.COL_ID} = ?",
-                arrayOf(id.toString()),
-            )
-            deleteImageFile(oldFile)
-        }
+        removedFiles.forEach { deleteImageFile(it) }
     }
 
     /**
-     * 删除动作：数据库通过外键级联删掉它在所有计划各天里的条目，同时删除它的图片文件。
+     * 删除动作：数据库通过外键级联删掉它在所有计划各天里的条目和图片记录，同时删除它的全部图片文件。
      * 动作不存在时静默忽略。
      */
     suspend fun deleteExercise(id: Long) {
@@ -240,7 +234,7 @@ class FitnessRepository(
                 "${FitnessOpenHelper.COL_ID} = ?",
                 arrayOf(id.toString()),
             )
-            deleteImageFile(exercise.imageFile)
+            exercise.imageFiles.forEach { deleteImageFile(it) }
         }
     }
 
@@ -475,6 +469,7 @@ class FitnessRepository(
 
     private fun queryExercises(): List<Exercise> {
         val db = helper.readableDatabase
+        val imagesById = queryAllImages(db)
         val cursor = db.rawQuery(
             "SELECT ${EXERCISE_COLUMNS} FROM ${FitnessOpenHelper.TABLE_EXERCISES} " +
                 "ORDER BY ${FitnessOpenHelper.COL_CREATED_AT} DESC, ${FitnessOpenHelper.COL_ID} DESC",
@@ -482,8 +477,57 @@ class FitnessRepository(
         )
         cursor.use { c ->
             val result = ArrayList<Exercise>(c.count)
-            while (c.moveToNext()) result += c.toExercise()
+            while (c.moveToNext()) {
+                val id = c.getLong(c.getColumnIndexOrThrow(FitnessOpenHelper.COL_ID))
+                result += c.toExercise(imagesById[id].orEmpty())
+            }
             return result
+        }
+    }
+
+    /** 所有动作的图片：exerciseId → 按 position 升序排列的图片文件名列表 */
+    private fun queryAllImages(db: SQLiteDatabase): Map<Long, List<String>> {
+        val cursor = db.rawQuery(
+            "SELECT ${FitnessOpenHelper.COL_EXERCISE_ID}, ${FitnessOpenHelper.COL_FILE_NAME} " +
+                "FROM ${FitnessOpenHelper.TABLE_EXERCISE_IMAGES} " +
+                "ORDER BY ${FitnessOpenHelper.COL_EXERCISE_ID} ASC, ${FitnessOpenHelper.COL_POSITION} ASC, ${FitnessOpenHelper.COL_ID} ASC",
+            null,
+        )
+        cursor.use { c ->
+            val result = HashMap<Long, MutableList<String>>()
+            while (c.moveToNext()) {
+                val exerciseId = c.getLong(0)
+                val fileName = c.getString(1)
+                result.getOrPut(exerciseId) { ArrayList() } += fileName
+            }
+            return result
+        }
+    }
+
+    /** 某个动作的图片文件名列表（按 position 升序） */
+    private fun queryImagesFor(db: SQLiteDatabase, exerciseId: Long): List<String> {
+        val cursor = db.rawQuery(
+            "SELECT ${FitnessOpenHelper.COL_FILE_NAME} FROM ${FitnessOpenHelper.TABLE_EXERCISE_IMAGES} " +
+                "WHERE ${FitnessOpenHelper.COL_EXERCISE_ID} = ? " +
+                "ORDER BY ${FitnessOpenHelper.COL_POSITION} ASC, ${FitnessOpenHelper.COL_ID} ASC",
+            arrayOf(exerciseId.toString()),
+        )
+        cursor.use { c ->
+            val result = ArrayList<String>(c.count)
+            while (c.moveToNext()) result += c.getString(0)
+            return result
+        }
+    }
+
+    /** 在调用方事务内把 [fileNames] 按顺序写成该动作的图片记录（position 从 1 开始） */
+    private fun insertImages(db: SQLiteDatabase, exerciseId: Long, fileNames: List<String>) {
+        fileNames.forEachIndexed { index, fileName ->
+            val values = ContentValues().apply {
+                put(FitnessOpenHelper.COL_EXERCISE_ID, exerciseId)
+                put(FitnessOpenHelper.COL_FILE_NAME, fileName)
+                put(FitnessOpenHelper.COL_POSITION, index + 1)
+            }
+            db.insertOrThrow(FitnessOpenHelper.TABLE_EXERCISE_IMAGES, null, values)
         }
     }
 
@@ -536,7 +580,9 @@ class FitnessRepository(
                 "WHERE ${FitnessOpenHelper.COL_ID} = ? LIMIT 1",
             arrayOf(id.toString()),
         )
-        cursor.use { c -> return if (c.moveToFirst()) c.toExercise() else null }
+        cursor.use { c ->
+            return if (c.moveToFirst()) c.toExercise(queryImagesFor(db, id)) else null
+        }
     }
 
     private fun planOf(db: SQLiteDatabase, id: Long): Plan? {
@@ -586,13 +632,11 @@ class FitnessRepository(
         cursor.use { c -> return if (c.moveToFirst()) c.getInt(0) else 1 }
     }
 
-    private fun Cursor.toExercise(): Exercise = Exercise(
+    private fun Cursor.toExercise(imageFiles: List<String>): Exercise = Exercise(
         id = getLong(getColumnIndexOrThrow(FitnessOpenHelper.COL_ID)),
         name = getString(getColumnIndexOrThrow(FitnessOpenHelper.COL_NAME)),
         note = getColumnIndexOrThrow(FitnessOpenHelper.COL_NOTE).let { idx -> if (isNull(idx)) null else getString(idx) },
-        imageFile = getColumnIndexOrThrow(FitnessOpenHelper.COL_IMAGE_FILE).let { idx ->
-            if (isNull(idx)) null else getString(idx)
-        },
+        imageFiles = imageFiles,
         defaultWeightKg = getColumnIndexOrThrow(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG).let { idx ->
             if (isNull(idx)) null else getDouble(idx)
         },
@@ -665,6 +709,14 @@ class FitnessRepository(
         require(reps == null || reps > 0) { "次数必须大于 0" }
     }
 
+    /** 校验图片文件名列表：数量不超过上限、不重复、每个都是目录内纯文件名；返回原列表 */
+    private fun requireImageFiles(fileNames: List<String>): List<String> {
+        require(fileNames.size <= MAX_EXERCISE_IMAGES) { "最多添加 $MAX_EXERCISE_IMAGES 张图片" }
+        require(fileNames.distinct().size == fileNames.size) { "图片不能重复" }
+        fileNames.forEach { requireImageFileName(it) }
+        return fileNames
+    }
+
     /** 图片文件名只能是目录内的纯文件名：带路径分隔符、. / .. 或越界一律拒绝 */
     private fun requireImageFileName(fileName: String): String {
         require(imageFileFor(fileName) != null) { "非法图片文件名" }
@@ -701,13 +753,16 @@ class FitnessRepository(
         const val MAX_CYCLE_DAYS = 14
         const val DEFAULT_CYCLE_DAYS = 3
 
+        /** 每个动作最多能添加的图片张数 */
+        const val MAX_EXERCISE_IMAGES = 3
+
         const val DUPLICATE_EXERCISE_MESSAGE = "已存在同名动作"
 
         private const val EXERCISE_COLUMNS =
             "${FitnessOpenHelper.COL_ID}, ${FitnessOpenHelper.COL_NAME}, ${FitnessOpenHelper.COL_NOTE}, " +
-                "${FitnessOpenHelper.COL_IMAGE_FILE}, ${FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG}, " +
-                "${FitnessOpenHelper.COL_DEFAULT_SETS}, ${FitnessOpenHelper.COL_DEFAULT_REPS}, " +
-                "${FitnessOpenHelper.COL_CREATED_AT}, ${FitnessOpenHelper.COL_UPDATED_AT}"
+                "${FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG}, ${FitnessOpenHelper.COL_DEFAULT_SETS}, " +
+                "${FitnessOpenHelper.COL_DEFAULT_REPS}, ${FitnessOpenHelper.COL_CREATED_AT}, " +
+                "${FitnessOpenHelper.COL_UPDATED_AT}"
 
         private const val PLAN_COLUMNS =
             "${FitnessOpenHelper.COL_ID}, ${FitnessOpenHelper.COL_NAME}, ${FitnessOpenHelper.COL_CYCLE_DAYS}, " +

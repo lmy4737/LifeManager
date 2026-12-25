@@ -10,7 +10,7 @@ import java.util.Locale
  * 动作（动作库里的一个动作）。
  * - [name] 必填、去空格非空，全库不允许同名（不区分大小写）
  * - [note] 文字备注，可空
- * - [imageFile] 图片文件名（位于 App 私有目录 filesDir/fitness_images 下），可空
+ * - [imageFiles] 图片文件名列表（位于 App 私有目录 filesDir/fitness_images 下，按展示顺序排列，最多 3 张），可空
  * - [defaultWeightKg] / [defaultSets] / [defaultReps]：默认重量 / 默认组数 / 默认次数，均可空
  *   默认值不在动作卡片上展示，只在把动作加到计划某天时自动带入条目。
  */
@@ -18,13 +18,16 @@ data class Exercise(
     val id: Long,
     val name: String,
     val note: String?,
-    val imageFile: String?,
+    val imageFiles: List<String>,
     val defaultWeightKg: Double?,
     val defaultSets: Int?,
     val defaultReps: Int?,
     val createdAt: Long,
     val updatedAt: Long,
-)
+) {
+    /** 封面图（第一张图片）；没有图片时为 null。列表卡片和列表行缩略图用 */
+    val coverImageFile: String? get() = imageFiles.firstOrNull()
+}
 
 /**
  * 训练计划：按 [cycleDays] 天循环（1..14 天）。

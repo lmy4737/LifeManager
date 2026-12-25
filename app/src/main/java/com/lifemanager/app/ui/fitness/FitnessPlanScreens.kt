@@ -178,7 +178,7 @@ internal fun PlanDetailPage(
     }
 }
 
-/** 当天的一条动作安排：缩略图 + 动作名 + 数值摘要 + 「编辑」「移除」小按钮（扁平内容，不单独叠玻璃） */
+/** 当天的一条动作安排：封面缩略图（带「＋N」多图角标，点开可看全部图片）+ 动作名 + 数值摘要 + 「编辑」「移除」小按钮（扁平内容，不单独叠玻璃） */
 @Composable
 private fun PlanEntryRow(
     repository: FitnessRepository,
@@ -187,6 +187,8 @@ private fun PlanEntryRow(
     onEdit: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    var showImages by rememberSaveable(entry.id) { mutableStateOf(false) }
+    val images = exercise?.imageFiles.orEmpty()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -194,7 +196,16 @@ private fun PlanEntryRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Dimens.gapMd),
     ) {
-        ExerciseThumb(repository = repository, fileName = exercise?.imageFile)
+        ExerciseThumb(
+            repository = repository,
+            fileName = exercise?.coverImageFile,
+            moreCount = (images.size - 1).coerceAtLeast(0),
+            modifier = if (images.isNotEmpty()) {
+                Modifier.clickable { showImages = true }
+            } else {
+                Modifier
+            },
+        )
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(Dimens.gapXs),
@@ -221,6 +232,14 @@ private fun PlanEntryRow(
                 )
             }
         }
+    }
+    if (showImages && images.isNotEmpty()) {
+        ExerciseImagesDialog(
+            repository = repository,
+            title = "「${exercise?.name.orEmpty()}」的图片（${images.size} 张）",
+            files = images,
+            onDismiss = { showImages = false },
+        )
     }
 }
 
@@ -426,7 +445,11 @@ private fun PickerExerciseCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Dimens.gapMd),
         ) {
-            ExerciseThumb(repository = repository, fileName = exercise.imageFile)
+            ExerciseThumb(
+                repository = repository,
+                fileName = exercise.coverImageFile,
+                moreCount = (exercise.imageFiles.size - 1).coerceAtLeast(0),
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(Dimens.gapXs),

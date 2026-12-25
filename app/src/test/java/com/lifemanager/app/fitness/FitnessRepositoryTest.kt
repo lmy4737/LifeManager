@@ -61,7 +61,7 @@ class FitnessRepositoryTest {
         val id = repo.addExercise(
             name = "  杠铃卧推  ",
             note = "  胸大肌  ",
-            imageFile = "img_a.jpg",
+            imageFiles = listOf("img_a.jpg", "img_b.jpg", "img_c.jpg"),
             defaultWeightKg = 60.0,
             defaultSets = 4,
             defaultReps = 8,
@@ -70,7 +70,8 @@ class FitnessRepositoryTest {
         assertEquals(id, exercise.id)
         assertEquals("杠铃卧推", exercise.name)
         assertEquals("胸大肌", exercise.note)
-        assertEquals("img_a.jpg", exercise.imageFile)
+        assertEquals(listOf("img_a.jpg", "img_b.jpg", "img_c.jpg"), exercise.imageFiles)
+        assertEquals("img_a.jpg", exercise.coverImageFile)
         assertEquals(60.0, exercise.defaultWeightKg!!, 0.0)
         assertEquals(4, exercise.defaultSets)
         assertEquals(8, exercise.defaultReps)
@@ -81,7 +82,8 @@ class FitnessRepositoryTest {
         val bareId = repo.addExercise(name = "深蹲", note = "   ")
         val bare = repo.exercises.first().first { it.id == bareId }
         assertNull(bare.note)
-        assertNull(bare.imageFile)
+        assertTrue(bare.imageFiles.isEmpty())
+        assertNull(bare.coverImageFile)
         assertNull(bare.defaultWeightKg)
         assertNull(bare.defaultSets)
         assertNull(bare.defaultReps)
@@ -100,6 +102,18 @@ class FitnessRepositoryTest {
         assertEquals("重量不能为负数", expectIllegalArgument { repo.addExercise("负重量", defaultWeightKg = -1.0) })
         assertEquals("组数必须大于 0", expectIllegalArgument { repo.addExercise("零组数", defaultSets = 0) })
         assertEquals("次数必须大于 0", expectIllegalArgument { repo.addExercise("零次数", defaultReps = -3) })
+
+        // 超过 3 张图片 / 重复图片文件名拒绝
+        assertEquals(
+            "最多添加 3 张图片",
+            expectIllegalArgument {
+                repo.addExercise("四图", imageFiles = listOf("a.jpg", "b.jpg", "c.jpg", "d.jpg"))
+            },
+        )
+        assertEquals(
+            "图片不能重复",
+            expectIllegalArgument { repo.addExercise("重图", imageFiles = listOf("a.jpg", "a.jpg")) },
+        )
 
         // 被拒绝的动作没有入库
         assertEquals(3, repo.exercises.first().size)
@@ -148,9 +162,10 @@ class FitnessRepositoryTest {
     }
 
     @Test
-    fun deleteExercise_cascadesEntries_andDeletesImageFile() = runBlocking {
-        val image = File(imageDir, "img_move.jpg").apply { writeText("fake-jpg") }
-        val move = repo.addExercise("卧推", imageFile = image.name)
+    fun deleteExercise_cascadesEntries_andDeletesImageFiles() = runBlocking {
+        val image1 = File(imageDir, "img_move1.jpg").apply { writeText("fake-jpg-1") }
+        val image2 = File(imageDir, "img_move2.jpg").apply { writeText("fake-jpg-2") }
+        val move = repo.addExercise("卧推", imageFiles = listOf(image1.name, image2.name))
         val squat = repo.addExercise("深蹲")
         val planA = repo.addPlan("三分化")
         val planB = repo.addPlan("五分化")
@@ -158,13 +173,14 @@ class FitnessRepositoryTest {
         val entryA2 = repo.addExerciseToDay(planA, 2, move)
         val entrySquat = repo.addExerciseToDay(planA, 1, squat)
         val entryB1 = repo.addExerciseToDay(planB, 1, move)
-        assertTrue(image.isFile)
+        assertTrue(image1.isFile && image2.isFile)
 
         repo.deleteExercise(move)
 
-        // 动作被删、图片文件被删
+        // 动作被删、它的全部图片文件都被删
         assertEquals(listOf(squat), repo.exercises.first().map { it.id })
-        assertFalse(image.exists())
+        assertFalse(image1.exists())
+        assertFalse(image2.exists())
         // 它在所有计划各天里的条目全部级联消失（两个计划都清干净）
         assertEquals(listOf(entrySquat), repo.setsFor(planA, 1).first().map { it.id })
         assertTrue(repo.setsFor(planA, 2).first().isEmpty())
@@ -182,25 +198,64 @@ class FitnessRepositoryTest {
 
     @Test
     fun imageMethods_replaceRemoveDiscard_andGuardAgainstPathTraversal() = runBlocking {
-        val oldFile = File(imageDir, "old.jpg").apply { writeText("old") }
-        val newFile = File(imageDir, "new.jpg").apply { writeText("new") }
-        val id = repo.addExercise("卧推", imageFile = oldFile.name)
+        val old1 = File(imageDir, "old1.jpg").apply { writeText("old1") }
+        val old2 = File(imageDir, "old2.jpg").apply { writeText("old2") }
+        val id = repo.addExercise("卧推", imageFiles = listOf(old1.name, old2.name))
 
-        // 换图：新文件保留，旧文件被删
-        repo.setExerciseImage(id, newFile.name)
-        assertFalse(oldFile.exists())
-        assertTrue(newFile.exists())
-        assertEquals(newFile.name, repo.exercises.first().single().imageFile)
+        // 把两张旧图换成一张新图：新文件保留，两张旧文件都被删
+        val new1 = File(imageDir, "new1.jpg").apply { writeText("new1") }
+        repo.setExerciseImages(id, listOf(new1.name))
+        assertFalse(old1.exists())
+        assertFalse(old2.exists())
+        assertTrue(new1.exists())
+        assertEquals(listOf(new1.name), repo.exercises.first().single().imageFiles)
 
-        // 移除图片：清空列并删掉文件
-        repo.removeExerciseImage(id)
-        assertFalse(newFile.exists())
-        assertNull(repo.exercises.first().single().imageFile)
+        // 加到 3 张：顺序按传入顺序保存，文件都保留
+        val new2 = File(imageDir, "new2.jpg").apply { writeText("new2") }
+        val new3 = File(imageDir, "new3.jpg").apply { writeText("new3") }
+        repo.setExerciseImages(id, listOf(new1.name, new2.name, new3.name))
+        assertEquals(
+            listOf(new1.name, new2.name, new3.name),
+            repo.exercises.first().single().imageFiles,
+        )
+        assertTrue(new1.exists() && new2.exists() && new3.exists())
+
+        // 超过 3 张 / 重复文件名被拒绝，原列表和文件都不变
+        val extra = File(imageDir, "extra4.jpg").apply { writeText("extra") }
+        assertEquals(
+            "最多添加 3 张图片",
+            expectIllegalArgument {
+                repo.setExerciseImages(id, listOf(new1.name, new2.name, new3.name, extra.name))
+            },
+        )
+        assertEquals(
+            "图片不能重复",
+            expectIllegalArgument { repo.setExerciseImages(id, listOf(new2.name, new2.name)) },
+        )
+        assertEquals(3, repo.exercises.first().single().imageFiles.size)
+        assertTrue(new1.exists() && new2.exists() && new3.exists())
+
+        // 删掉其中两张：只保留 new2，被移出列表的 new1 / new3 文件被删
+        repo.setExerciseImages(id, listOf(new2.name))
+        assertEquals(listOf(new2.name), repo.exercises.first().single().imageFiles)
+        assertFalse(new1.exists())
+        assertFalse(new3.exists())
+        assertTrue(new2.exists())
+
+        // 清空全部图片：文件也被删
+        repo.setExerciseImages(id, emptyList())
+        assertTrue(repo.exercises.first().single().imageFiles.isEmpty())
+        assertFalse(new2.exists())
+
+        // 动作不存在：抛异常，不动磁盘
+        val orphan = File(imageDir, "orphan.jpg").apply { writeText("orphan") }
+        assertEquals("动作不存在", expectIllegalArgument { repo.setExerciseImages(9999, listOf(orphan.name)) })
+        assertTrue(orphan.exists())
 
         // 丢弃未入库的新图
-        val extra = File(imageDir, "extra.jpg").apply { writeText("x") }
-        repo.discardImage(extra.name)
-        assertFalse(extra.exists())
+        val discardMe = File(imageDir, "discard.jpg").apply { writeText("x") }
+        repo.discardImage(discardMe.name)
+        assertFalse(discardMe.exists())
         repo.discardImageNow("not-exists.jpg")
 
         // 路径穿越的文件名一律拒绝，不会删到图片目录外的文件
@@ -209,16 +264,12 @@ class FitnessRepositoryTest {
             assertNull(repo.imageFile("../${outside.name}"))
             repo.discardImageNow("../${outside.name}")
             assertTrue(outside.exists())
-            assertEquals("非法图片文件名", expectIllegalArgument { repo.setExerciseImage(id, "../${outside.name}") })
-            assertEquals("非法图片文件名", expectIllegalArgument { repo.addExercise("非法图", imageFile = "a/b.jpg") })
-            assertNotNullImageFor(id)
+            assertEquals("非法图片文件名", expectIllegalArgument { repo.setExerciseImages(id, listOf("../${outside.name}")) })
+            assertEquals("非法图片文件名", expectIllegalArgument { repo.addExercise("非法图", imageFiles = listOf("a/b.jpg")) })
+            assertTrue(repo.exercises.first().first { it.id == id }.imageFiles.isEmpty())
         } finally {
             outside.delete()
         }
-    }
-
-    private suspend fun assertNotNullImageFor(id: Long) {
-        assertNull(repo.exercises.first().first { it.id == id }.imageFile)
     }
 
     // ---------- 计划：增 / 改 / 删 ----------
@@ -626,6 +677,73 @@ class FitnessRepositoryTest {
             assertEquals(5, syncedDay2.sets)
             assertEquals(10, syncedDay2.reps)
             assertEquals(70.0, migrated.exercises.first().single().defaultWeightKg!!, 0.0)
+            // v1 → v3 一并建好了 exercise_images 表，升级后可以直接给动作加多张图
+            val imgA = File(imageDir, "mig_a.jpg").apply { writeText("a") }
+            val imgB = File(imageDir, "mig_b.jpg").apply { writeText("b") }
+            val imageExercise = migrated.addExercise("新动作", imageFiles = listOf(imgA.name, imgB.name))
+            assertEquals(
+                listOf(imgA.name, imgB.name),
+                migrated.exercises.first().first { it.id == imageExercise }.imageFiles,
+            )
+        } finally {
+            migrated.close()
+        }
+    }
+
+    @Test
+    fun upgradeFromVersion2_migratesLegacyImage() = runBlocking {
+        // 手工造一个 v2 结构的 fitness.db（单张图存在 exercises.image_file，没有 exercise_images 表）
+        val legacyCover = File(imageDir, "legacy_cover.jpg").apply { writeText("legacy") }
+        val legacyDb = context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null)
+        legacyDb.execSQL(
+            "CREATE TABLE exercises (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, " +
+                "name_key TEXT NOT NULL UNIQUE, note TEXT, image_file TEXT, default_weight_kg REAL, " +
+                "default_sets INTEGER, default_reps INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+        )
+        legacyDb.execSQL(
+            "CREATE TABLE plans (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, " +
+                "cycle_days INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+        )
+        legacyDb.execSQL(
+            "CREATE TABLE plan_exercises (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                "plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE, day_index INTEGER NOT NULL, " +
+                "exercise_id INTEGER NOT NULL REFERENCES exercises(id) ON DELETE CASCADE, weight_kg REAL, " +
+                "sets INTEGER, reps INTEGER, position INTEGER NOT NULL, created_at INTEGER NOT NULL, " +
+                "follow_default INTEGER NOT NULL DEFAULT 1, UNIQUE(plan_id, day_index, exercise_id))"
+        )
+        legacyDb.execSQL(
+            "INSERT INTO exercises (id, name, name_key, image_file, default_weight_kg, default_sets, default_reps, created_at, updated_at) " +
+                "VALUES (1, '卧推', '卧推', '${legacyCover.name}', 60.0, 4, 8, 1000, 1000)"
+        )
+        legacyDb.execSQL(
+            "INSERT INTO exercises (id, name, name_key, image_file, created_at, updated_at) " +
+                "VALUES (2, '深蹲', '深蹲', NULL, 1000, 1000)"
+        )
+        legacyDb.version = 2
+        legacyDb.close()
+
+        repo.close()
+        val migrated = FitnessRepository(context, clock = clock, dbName = dbName, imageDir = imageDir)
+        try {
+            // 旧版的一张图自动变成该动作的第 1 张图片；没有图的动作仍为空
+            val bench = migrated.exercises.first().first { it.id == 1L }
+            assertEquals(listOf(legacyCover.name), bench.imageFiles)
+            assertTrue(legacyCover.exists())
+            assertTrue(migrated.exercises.first().first { it.id == 2L }.imageFiles.isEmpty())
+
+            // 升级后可以继续追加到 3 张，也可以删掉旧图（磁盘文件同步清掉）
+            val extraA = File(imageDir, "legacy_a.jpg").apply { writeText("a") }
+            val extraB = File(imageDir, "legacy_b.jpg").apply { writeText("b") }
+            migrated.setExerciseImages(1L, listOf(legacyCover.name, extraA.name, extraB.name))
+            assertEquals(
+                listOf(legacyCover.name, extraA.name, extraB.name),
+                migrated.exercises.first().first { it.id == 1L }.imageFiles,
+            )
+            migrated.setExerciseImages(1L, listOf(extraA.name))
+            assertEquals(listOf(extraA.name), migrated.exercises.first().first { it.id == 1L }.imageFiles)
+            assertFalse(legacyCover.exists())
+            assertFalse(extraB.exists())
+            assertTrue(extraA.exists())
         } finally {
             migrated.close()
         }
@@ -669,7 +787,7 @@ class FitnessRepositoryTest {
         val exercise = repo.addExercise(
             name = "卧推",
             note = "胸",
-            imageFile = "keep.jpg",
+            imageFiles = listOf("keep.jpg", "keep2.jpg"),
             defaultWeightKg = 60.0,
             defaultSets = 4,
             defaultReps = 8,

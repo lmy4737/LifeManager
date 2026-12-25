@@ -5,10 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Icon
@@ -17,6 +22,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -27,13 +33,18 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.lifemanager.app.data.fitness.FitnessImageStore
 import com.lifemanager.app.data.fitness.FitnessRepository
+import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.frostedGlass
 import com.lifemanager.app.ui.theme.Dimens
 
 /** 缩略图解码的目标最长边（像素）：够 56dp 缩略图在 3x 屏上清晰，又不会把整张 1080 大图读进内存 */
 private const val THUMB_DECODE_EDGE_PX = 256
+
+/** 编辑页图片方格解码的目标最长边（像素）：方格约 100dp，中等采样兼顾清晰与内存 */
+internal const val FITNESS_TILE_DECODE_EDGE_PX = 512
 
 /** 编辑页预览解码的目标最长边（像素） */
 internal const val FITNESS_PREVIEW_DECODE_EDGE_PX = FitnessImageStore.MAX_EDGE_PX
@@ -122,41 +133,125 @@ internal fun rememberFitnessImage(
 }
 
 /**
- * 动作缩略图：有图时用 Dimens.thumbSize + clip(medium) + ContentScale.Crop 显示，
+ * 动作缩略图（封面图）：有图时用 Dimens.thumbSize + clip(medium) + ContentScale.Crop 显示，
  * 没图（或图片丢失/损坏）时显示一个 Dimens.iconSize 的占位图标，保持行内对齐。
+ * [moreCount] 大于 0 时在右下角叠一个「＋N」小角标，表示这个动作还有几张图片（点开可看全部）。
  */
 @Composable
 internal fun ExerciseThumb(
     repository: FitnessRepository,
     fileName: String?,
     modifier: Modifier = Modifier,
+    moreCount: Int = 0,
 ) {
     val bitmap = rememberFitnessImage(
         repository = repository,
         fileName = fileName,
         maxEdgePx = THUMB_DECODE_EDGE_PX,
     ).bitmap
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .size(Dimens.thumbSize)
-                .clip(MaterialTheme.shapes.medium),
-        )
-    } else {
-        Box(
-            modifier = modifier.size(Dimens.thumbSize),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Favorite,
+    Box(modifier = modifier.size(Dimens.thumbSize)) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(Dimens.iconSize),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(MaterialTheme.shapes.medium),
             )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Favorite,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(Dimens.iconSize),
+                )
+            }
         }
+        if (moreCount > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .frostedGlass(MaterialTheme.shapes.small)
+                    .padding(horizontal = Dimens.gapXs),
+            ) {
+                Text(
+                    text = "＋$moreCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 动作图片查看弹窗（液态玻璃外壳）：按顺序竖向展示这个动作的全部图片（最多 3 张，可滚动），
+ * 图片按 Dimens.imagePreviewHeight 高度等比缩放完整显示（不裁剪），底部「关闭」。
+ * 动作库卡片、计划当天条目行的缩略图点开后查看全部图片；编辑页点某张图只传这一张做单图放大预览。
+ */
+@Composable
+internal fun ExerciseImagesDialog(
+    repository: FitnessRepository,
+    title: String,
+    files: List<String>,
+    onDismiss: () -> Unit,
+) {
+    FitnessGlassDialog(onDismissRequest = onDismiss) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Dimens.gapSm),
+        ) {
+            files.forEach { fileName ->
+                key(fileName) {
+                    val state = rememberFitnessImage(
+                        repository = repository,
+                        fileName = fileName,
+                        maxEdgePx = FITNESS_PREVIEW_DECODE_EDGE_PX,
+                    )
+                    val bitmap = state.bitmap
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = "动作图片",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(Dimens.imagePreviewHeight)
+                                .frostedGlass(MaterialTheme.shapes.medium),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(Dimens.imagePreviewHeight)
+                                .frostedGlass(MaterialTheme.shapes.medium),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (state.loading) "正在读取图片…" else "图片无法显示",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        AppButton(text = "关闭", onClick = onDismiss)
     }
 }
 
