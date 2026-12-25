@@ -1,0 +1,111 @@
+package com.lifemanager.app.data.fitness
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/**
+ * 健身模块的本地 SQLite 库（fitness.db），只用 Android 自带的 SQLiteOpenHelper，不引入新依赖。
+ *
+ * 三张表：
+ * - exercises：动作（名称唯一，name_key 存小写形式保证同名判断不区分大小写；默认重量/次数/组数可空）
+ * - plans：训练计划（循环天数 1..14）
+ * - plan_exercises：计划里某一天的动作条目（数值可空）
+ *
+ * 外键开启 ON DELETE CASCADE：删除动作时数据库自动清掉它在所有计划里的条目；
+ * 删除计划时自动清掉该计划的全部条目（图片文件由仓库在删除动作时同步清理）。
+ */
+class FitnessOpenHelper(
+    context: Context,
+    dbName: String = FitnessRepository.DB_NAME,
+) : SQLiteOpenHelper(context, dbName, null, DATABASE_VERSION) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_EXERCISES (
+                $COL_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                $COL_NAME TEXT NOT NULL,
+                $COL_NAME_KEY TEXT NOT NULL UNIQUE,
+                $COL_NOTE TEXT,
+                $COL_IMAGE_FILE TEXT,
+                $COL_DEFAULT_WEIGHT_KG REAL,
+                $COL_DEFAULT_SETS INTEGER,
+                $COL_DEFAULT_REPS INTEGER,
+                $COL_CREATED_AT INTEGER NOT NULL,
+                $COL_UPDATED_AT INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_PLANS (
+                $COL_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                $COL_NAME TEXT NOT NULL,
+                $COL_CYCLE_DAYS INTEGER NOT NULL,
+                $COL_CREATED_AT INTEGER NOT NULL,
+                $COL_UPDATED_AT INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE $TABLE_PLAN_EXERCISES (
+                $COL_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                $COL_PLAN_ID INTEGER NOT NULL REFERENCES $TABLE_PLANS($COL_ID) ON DELETE CASCADE,
+                $COL_DAY_INDEX INTEGER NOT NULL,
+                $COL_EXERCISE_ID INTEGER NOT NULL REFERENCES $TABLE_EXERCISES($COL_ID) ON DELETE CASCADE,
+                $COL_WEIGHT_KG REAL,
+                $COL_SETS INTEGER,
+                $COL_REPS INTEGER,
+                $COL_POSITION INTEGER NOT NULL,
+                $COL_CREATED_AT INTEGER NOT NULL,
+                UNIQUE($COL_PLAN_ID, $COL_DAY_INDEX, $COL_EXERCISE_ID)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE INDEX idx_plan_exercises_plan_day ON $TABLE_PLAN_EXERCISES ($COL_PLAN_ID, $COL_DAY_INDEX)"
+        )
+        db.execSQL(
+            "CREATE INDEX idx_plan_exercises_exercise ON $TABLE_PLAN_EXERCISES ($COL_EXERCISE_ID)"
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // 第一版：暂无历史版本需要迁移
+    }
+
+    companion object {
+        const val DATABASE_VERSION = 1
+        const val TABLE_EXERCISES = "exercises"
+        const val TABLE_PLANS = "plans"
+        const val TABLE_PLAN_EXERCISES = "plan_exercises"
+
+        const val COL_ID = "id"
+        const val COL_NAME = "name"
+        const val COL_NAME_KEY = "name_key"
+        const val COL_NOTE = "note"
+        const val COL_IMAGE_FILE = "image_file"
+        const val COL_DEFAULT_WEIGHT_KG = "default_weight_kg"
+        const val COL_DEFAULT_SETS = "default_sets"
+        const val COL_DEFAULT_REPS = "default_reps"
+        const val COL_CREATED_AT = "created_at"
+        const val COL_UPDATED_AT = "updated_at"
+
+        const val COL_CYCLE_DAYS = "cycle_days"
+
+        const val COL_PLAN_ID = "plan_id"
+        const val COL_DAY_INDEX = "day_index"
+        const val COL_EXERCISE_ID = "exercise_id"
+        const val COL_WEIGHT_KG = "weight_kg"
+        const val COL_SETS = "sets"
+        const val COL_REPS = "reps"
+        const val COL_POSITION = "position"
+    }
+}
