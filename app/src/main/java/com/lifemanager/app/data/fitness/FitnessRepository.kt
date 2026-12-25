@@ -452,6 +452,108 @@ class FitnessRepository(
     /** 图片文件名对应的本地文件（带路径穿越防护）；文件名非法返回 null，不保证文件存在 */
     fun imageFile(fileName: String?): File? = imageFileFor(fileName)
 
+    /** 导出健身模块全部数据（备份用）：动作、计划、各天安排、图片文件字节 */
+    suspend fun exportSnapshot(): FitnessSnapshot = withContext(ioDispatcher) {
+        val db = helper.readableDatabase
+        val exercises = queryExercises()
+        val plans = queryPlans()
+        val entries = queryAllEntries(db)
+        val images = LinkedHashMap<String, ByteArray>()
+        exercises.forEach { exercise ->
+            exercise.imageFiles.forEach { name ->
+                val file = imageFileFor(name) ?: return@forEach
+                if (file.isFile) runCatching { images[name] = file.readBytes() }
+            }
+        }
+        FitnessSnapshot(exercises = exercises, plans = plans, planExercises = entries, images = images)
+    }
+
+    /**
+     * 用备份快照整库覆盖本机健身数据（先清空表与图片目录，再按快照写回，保留原 id 与关联关系）。
+     * 在同一个事务里完成；快照不合法（重名动作、越界循环天数、非法图片名等）会抛异常并回滚。
+     */
+    suspend fun restoreSnapshot(snapshot: FitnessSnapshot) = write { db ->
+        snapshot.exercises.forEach { exercise ->
+            requireExerciseName(exercise.name)
+            requireImageFiles(exercise.imageFiles)
+        }
+        require(snapshot.exercises.map { exerciseNameKey(it.name) }.distinct().size == snapshot.exercises.size) {
+            DUPLICATE_EXERCISE_MESSAGE
+        }
+        snapshot.plans.forEach { plan ->
+            requirePlanName(plan.name)
+            requireCycleDays(plan.cycleDays)
+        }
+        val planById = snapshot.plans.associateBy { it.id }
+        val exerciseIds = snapshot.exercises.map { it.id }.toSet()
+        snapshot.planExercises.forEach { entry ->
+            val plan = planById[entry.planId] ?: throw IllegalArgumentException("计划不存在")
+            require(entry.exerciseId in exerciseIds) { "动作不存在" }
+            require(entry.dayIndex in 1..plan.cycleDays) { "天数超出计划循环范围" }
+        }
+        snapshot.images.keys.forEach { requireImageFileName(it) }
+
+        db.beginTransaction()
+        try {
+            db.delete(FitnessOpenHelper.TABLE_PLAN_EXERCISES, null, null)
+            db.delete(FitnessOpenHelper.TABLE_PLANS, null, null)
+            db.delete(FitnessOpenHelper.TABLE_EXERCISE_IMAGES, null, null)
+            db.delete(FitnessOpenHelper.TABLE_EXERCISES, null, null)
+
+            ensureImageDir()
+            dir.listFiles()?.forEach { if (it.isFile) it.delete() }
+            snapshot.images.forEach { (name, bytes) ->
+                val file = imageFileFor(name) ?: throw IllegalArgumentException("非法图片文件名")
+                file.writeBytes(bytes)
+            }
+
+            snapshot.exercises.forEach { exercise ->
+                val values = ContentValues().apply {
+                    put(FitnessOpenHelper.COL_ID, exercise.id)
+                    put(FitnessOpenHelper.COL_NAME, exercise.name.trim())
+                    put(FitnessOpenHelper.COL_NAME_KEY, exerciseNameKey(exercise.name))
+                    if (exercise.note == null) putNull(FitnessOpenHelper.COL_NOTE) else put(FitnessOpenHelper.COL_NOTE, exercise.note)
+                    putNull(FitnessOpenHelper.COL_IMAGE_FILE)
+                    if (exercise.defaultWeightKg == null) putNull(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG) else put(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG, exercise.defaultWeightKg)
+                    if (exercise.defaultSets == null) putNull(FitnessOpenHelper.COL_DEFAULT_SETS) else put(FitnessOpenHelper.COL_DEFAULT_SETS, exercise.defaultSets)
+                    if (exercise.defaultReps == null) putNull(FitnessOpenHelper.COL_DEFAULT_REPS) else put(FitnessOpenHelper.COL_DEFAULT_REPS, exercise.defaultReps)
+                    put(FitnessOpenHelper.COL_CREATED_AT, exercise.createdAt)
+                    put(FitnessOpenHelper.COL_UPDATED_AT, exercise.updatedAt)
+                }
+                db.insertOrThrow(FitnessOpenHelper.TABLE_EXERCISES, null, values)
+                insertImages(db, exercise.id, exercise.imageFiles)
+            }
+            snapshot.plans.forEach { plan ->
+                val values = ContentValues().apply {
+                    put(FitnessOpenHelper.COL_ID, plan.id)
+                    put(FitnessOpenHelper.COL_NAME, plan.name.trim())
+                    put(FitnessOpenHelper.COL_CYCLE_DAYS, plan.cycleDays)
+                    put(FitnessOpenHelper.COL_CREATED_AT, plan.createdAt)
+                    put(FitnessOpenHelper.COL_UPDATED_AT, plan.updatedAt)
+                }
+                db.insertOrThrow(FitnessOpenHelper.TABLE_PLANS, null, values)
+            }
+            snapshot.planExercises.forEach { entry ->
+                val values = ContentValues().apply {
+                    put(FitnessOpenHelper.COL_ID, entry.id)
+                    put(FitnessOpenHelper.COL_PLAN_ID, entry.planId)
+                    put(FitnessOpenHelper.COL_DAY_INDEX, entry.dayIndex)
+                    put(FitnessOpenHelper.COL_EXERCISE_ID, entry.exerciseId)
+                    if (entry.weightKg == null) putNull(FitnessOpenHelper.COL_WEIGHT_KG) else put(FitnessOpenHelper.COL_WEIGHT_KG, entry.weightKg)
+                    if (entry.sets == null) putNull(FitnessOpenHelper.COL_SETS) else put(FitnessOpenHelper.COL_SETS, entry.sets)
+                    if (entry.reps == null) putNull(FitnessOpenHelper.COL_REPS) else put(FitnessOpenHelper.COL_REPS, entry.reps)
+                    put(FitnessOpenHelper.COL_POSITION, entry.position)
+                    put(FitnessOpenHelper.COL_CREATED_AT, entry.createdAt)
+                    put(FitnessOpenHelper.COL_FOLLOW_DEFAULT, if (entry.followDefault) 1 else 0)
+                }
+                db.insertOrThrow(FitnessOpenHelper.TABLE_PLAN_EXERCISES, null, values)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** 关闭数据库连接（测试里模拟重开数据库时用；App 运行期间不需要调用） */
     fun close() {
         helper.close()
@@ -566,6 +668,20 @@ class FitnessRepository(
                 "WHERE ${FitnessOpenHelper.COL_PLAN_ID} = ? AND ${FitnessOpenHelper.COL_DAY_INDEX} = ? " +
                 "ORDER BY ${FitnessOpenHelper.COL_POSITION} ASC, ${FitnessOpenHelper.COL_ID} ASC",
             arrayOf(planId.toString(), dayIndex.toString()),
+        )
+        cursor.use { c ->
+            val result = ArrayList<PlanExercise>(c.count)
+            while (c.moveToNext()) result += c.toPlanExercise()
+            return result
+        }
+    }
+
+    /** 所有计划的全部天条目（备份导出用），按 id 升序 */
+    private fun queryAllEntries(db: SQLiteDatabase): List<PlanExercise> {
+        val cursor = db.rawQuery(
+            "SELECT $ENTRY_COLUMNS FROM ${FitnessOpenHelper.TABLE_PLAN_EXERCISES} " +
+                "ORDER BY ${FitnessOpenHelper.COL_ID} ASC",
+            null,
         )
         cursor.use { c ->
             val result = ArrayList<PlanExercise>(c.count)

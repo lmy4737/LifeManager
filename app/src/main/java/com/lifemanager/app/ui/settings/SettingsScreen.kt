@@ -20,10 +20,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.lifemanager.app.data.backup.BackupManager
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.BulletItem
 import com.lifemanager.app.ui.components.Footnote
+import com.lifemanager.app.ui.components.GlassDialog
+import com.lifemanager.app.ui.components.GlassDialogActions
 import com.lifemanager.app.ui.components.LocalGlassAlpha
 import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
@@ -72,6 +75,10 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val backupManager = remember { BackupManager(context) }
+
+    // 读进来的备份 JSON 先放这里，等用户在液态玻璃确认框里点「确认导入」再真正覆盖本机数据
+    var pendingImport by remember { mutableStateOf<String?>(null) }
 
     val themeMode by repository.themeMode.collectAsState(initial = SettingsRepository.THEME_LIGHT)
     val timeFormat24h by repository.timeFormat24h.collectAsState(initial = true)
@@ -101,7 +108,7 @@ fun SettingsScreen(
         if (uri != null) {
             scope.launch {
                 val ok = runCatching {
-                    val json = repository.buildBackupJson()
+                    val json = backupManager.buildBackupJson()
                     context.contentResolver.openOutputStream(uri)?.use {
                         it.write(json.toByteArray(Charsets.UTF_8))
                     } ?: error("no output stream")
@@ -125,12 +132,12 @@ fun SettingsScreen(
                     context.contentResolver.openInputStream(uri)
                         ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                 }.getOrNull()
-                val ok = text != null && repository.restoreBackupJson(text)
-                Toast.makeText(
-                    context,
-                    if (ok) "导入成功" else "导入失败：选的不是人生管理器的备份文件",
-                    Toast.LENGTH_SHORT,
-                ).show()
+                if (text == null) {
+                    Toast.makeText(context, "导入失败：选的不是人生管理器的备份文件", Toast.LENGTH_SHORT).show()
+                } else {
+                    // 先弹液态玻璃确认框，用户确认后才覆盖本机数据
+                    pendingImport = text
+                }
             }
         }
     }
@@ -215,7 +222,7 @@ fun SettingsScreen(
                     onClick = onOpenTutorial,
                 )
             }
-            Footnote("备份是一个 .json 文件：换手机、重装 App 后导入即可恢复设置。不会操作就点上面的教程。")
+            Footnote("备份是一个 .json 文件，包含设置、今日待办、文档、健身记录（含动作图片）：换手机、重装 App 后导入即可原样恢复。导入会覆盖本机现有数据；不会操作就点上面的教程。")
 
             // 6. 关于
             SectionCard(title = "关于") {
@@ -239,6 +246,39 @@ fun SettingsScreen(
                 TextButton(onClick = { showLicenseDialog = false }) { Text("关闭") }
             },
         )
+    }
+
+    // 导入前的液态玻璃确认框：明确告知会覆盖本机全部数据，确认后才执行导入
+    val importing = pendingImport
+    if (importing != null) {
+        GlassDialog(onDismissRequest = { pendingImport = null }) {
+            Text(
+                text = "导入备份",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = "导入会用备份里的内容覆盖本机当前全部数据：设置、今日待办、文档、健身记录（含动作图片），本机原来的数据会被清掉且无法撤销。确定要导入吗？",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            GlassDialogActions(
+                confirmText = "确认导入",
+                confirmEnabled = true,
+                onDismiss = { pendingImport = null },
+                onConfirm = {
+                    pendingImport = null
+                    scope.launch {
+                        val ok = runCatching { backupManager.restoreBackupJson(importing) }.getOrDefault(false)
+                        Toast.makeText(
+                            context,
+                            if (ok) "导入成功" else "导入失败：备份文件不完整或已损坏",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
+        }
     }
 }
 

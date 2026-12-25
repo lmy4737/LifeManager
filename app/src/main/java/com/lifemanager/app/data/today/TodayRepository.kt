@@ -137,6 +137,58 @@ class TodayRepository(
         helper.close()
     }
 
+    /** 导出全部待办（备份用），按 id 升序 */
+    suspend fun exportAll(): List<TodoTask> = withContext(ioDispatcher) {
+        val db = helper.readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT ${TodayOpenHelper.COL_ID}, ${TodayOpenHelper.COL_TITLE}, ${TodayOpenHelper.COL_NOTE}, " +
+                "${TodayOpenHelper.COL_DATE}, ${TodayOpenHelper.COL_DONE}, ${TodayOpenHelper.COL_CREATED_AT}, " +
+                "${TodayOpenHelper.COL_COMPLETED_AT} FROM ${TodayOpenHelper.TABLE_TASKS} " +
+                "ORDER BY ${TodayOpenHelper.COL_ID} ASC",
+            null,
+        )
+        cursor.use { c ->
+            val result = ArrayList<TodoTask>(c.count)
+            while (c.moveToNext()) {
+                result += TodoTask(
+                    id = c.getLong(0),
+                    title = c.getString(1),
+                    note = if (c.isNull(2)) null else c.getString(2),
+                    date = c.getString(3),
+                    done = c.getInt(4) != 0,
+                    createdAt = c.getLong(5),
+                    completedAt = if (c.isNull(6)) null else c.getLong(6),
+                )
+            }
+            result
+        }
+    }
+
+    /**
+     * 用备份里的数据整表覆盖本机待办（先清空再写入，保留原日期/完成状态/时间戳）。
+     * 换机恢复用：恢复后数据与导出时一致。
+     */
+    suspend fun replaceAll(tasks: List<TodoTask>) = write { db ->
+        db.beginTransaction()
+        try {
+            db.delete(TodayOpenHelper.TABLE_TASKS, null, null)
+            tasks.forEach { task ->
+                val values = ContentValues().apply {
+                    put(TodayOpenHelper.COL_TITLE, task.title)
+                    if (task.note == null) putNull(TodayOpenHelper.COL_NOTE) else put(TodayOpenHelper.COL_NOTE, task.note)
+                    put(TodayOpenHelper.COL_DATE, task.date)
+                    put(TodayOpenHelper.COL_DONE, if (task.done) 1 else 0)
+                    put(TodayOpenHelper.COL_CREATED_AT, task.createdAt)
+                    if (task.completedAt == null) putNull(TodayOpenHelper.COL_COMPLETED_AT) else put(TodayOpenHelper.COL_COMPLETED_AT, task.completedAt)
+                }
+                db.insertOrThrow(TodayOpenHelper.TABLE_TASKS, null, values)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** 串行化写操作：在 IO 线程执行，成功后递增版本号触发所有查询流刷新 */
     private suspend fun <T> write(block: (SQLiteDatabase) -> T): T = writeMutex.withLock {
         withContext(ioDispatcher) {

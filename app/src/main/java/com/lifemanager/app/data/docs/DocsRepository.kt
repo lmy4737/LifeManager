@@ -177,6 +177,39 @@ class DocsRepository(
         helper.close()
     }
 
+    /** 导出全部文档（备份用）：元数据 + 正文，按最近更新时间倒序 */
+    suspend fun exportAll(): List<DocSnapshot> = withContext(ioDispatcher) {
+        queryAll().map { meta ->
+            DocSnapshot(
+                fileName = meta.fileName,
+                content = readContentFile(meta.fileName) ?: "",
+                createdAt = meta.createdAt,
+                updatedAt = meta.updatedAt,
+            )
+        }
+    }
+
+    /**
+     * 用备份里的文档整库覆盖本机（先清空本机文档文件与元数据，再按备份写回）。
+     * 写之前先校验所有文件名，非法/重复直接抛异常且不改本机数据。
+     */
+    suspend fun replaceAll(docs: List<DocSnapshot>) = write { db ->
+        docs.forEach { doc ->
+            require(isMdFileName(doc.fileName)) { "非法文档文件名" }
+            validateDocName(doc.fileName)?.let { throw IllegalArgumentException(it) }
+        }
+        require(docs.map { nameKey(it.fileName) }.distinct().size == docs.size) { "文档文件名重复" }
+
+        ensureDir()
+        dir.listFiles()?.forEach { if (it.isFile) it.delete() }
+        db.delete(DocsOpenHelper.TABLE_DOCS, null, null)
+        docs.forEach { doc ->
+            val file = fileFor(doc.fileName) ?: throw IllegalArgumentException("非法文档文件名")
+            file.writeText(doc.content, Charsets.UTF_8)
+            insertMeta(db, doc.fileName, doc.createdAt, doc.updatedAt)
+        }
+    }
+
     /** 串行化写操作：在 IO 线程执行，成功后递增版本号触发所有查询流刷新 */
     private suspend fun <T> write(block: (SQLiteDatabase) -> T): T = writeMutex.withLock {
         withContext(ioDispatcher) {

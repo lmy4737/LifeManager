@@ -1,0 +1,89 @@
+package com.lifemanager.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.util.lerp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.lifemanager.app.data.settings.SettingsRepository
+import com.lifemanager.app.ui.theme.Dimens
+
+/**
+ * 全站统一的液态玻璃弹窗外壳（与 TodayScreen / DocsDialogs / FitnessDialogs 里的同款结构）：
+ * 「可读性底板 + Modifier.liquidGlass」——先用随玻璃不透明度同步的实色底板挡住下层页面文字，
+ * 再叠液态玻璃，保证弹窗文字永远清晰，同时和卡片/顶栏/底栏风格一致。
+ *
+ * 用法：
+ *   GlassDialog(onDismissRequest = { ... }) {
+ *       Text("标题", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+ *       Text("说明", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+ *       GlassDialogActions(confirmText = "确定", confirmEnabled = true, onDismiss = { ... }, onConfirm = { ... })
+ *   }
+ */
+@Composable
+fun Modifier.glassDialogSurface(shape: Shape): Modifier {
+    val glassAlpha = LocalGlassAlpha.current
+    val progress = ((glassAlpha - SettingsRepository.GLASS_OPACITY_MIN) /
+        (SettingsRepository.GLASS_OPACITY_MAX - SettingsRepository.GLASS_OPACITY_MIN)).coerceIn(0f, 1f)
+    val floorAlpha = lerp(0.82f, 0.94f, progress)
+    return this
+        .background(MaterialTheme.colorScheme.surface.copy(alpha = floorAlpha), shape)
+        .liquidGlass(shape)
+}
+
+/** 液态玻璃弹窗：默认 Dialog 动画 + 透明窗口，内容区已套好可读性底板与液态玻璃 */
+@Composable
+fun GlassDialog(
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Dimens.gapXl, vertical = Dimens.gapXl)
+                .glassDialogSurface(MaterialTheme.shapes.large)
+                .padding(Dimens.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
+            content = content,
+        )
+    }
+}
+
+/** 弹窗底部一对胶囊按钮：左「取消」、右确认（确认可禁用） */
+@Composable
+fun GlassDialogActions(
+    confirmText: String,
+    confirmEnabled: Boolean = true,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
+    ) {
+        AppButton(
+            text = "取消",
+            onClick = onDismiss,
+            modifier = Modifier.weight(1f),
+        )
+        AppButton(
+            text = confirmText,
+            onClick = onConfirm,
+            enabled = confirmEnabled,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}

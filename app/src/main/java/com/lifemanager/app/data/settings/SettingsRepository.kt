@@ -69,53 +69,62 @@ class SettingsRepository(context: Context) {
 
     // ===== 备份导出 / 恢复 =====
 
-    /** 生成备份 JSON 字符串。schemaVersion = 1 */
-    suspend fun buildBackupJson(): String {
+    /** 生成 settings 对象（备份用）：隐藏的 tab、主题、时间格式、液态玻璃不透明度 */
+    suspend fun snapshotSettings(): JSONObject {
         val prefs = dataFlow.first()
-        val root = JSONObject()
-        root.put("app", APP_TAG)
-        root.put("schemaVersion", 1)
-        root.put("exportedAt", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
-
         val settings = JSONObject()
         settings.put("hiddenTabs", JSONArray(prefs[hiddenTabsKey] ?: emptySet<String>()))
         settings.put("themeMode", prefs[themeModeKey] ?: THEME_LIGHT)
         settings.put("timeFormat24h", prefs[timeFormat24hKey] ?: true)
         settings.put("glassOpacity", (prefs[glassOpacityKey] ?: DEFAULT_GLASS_OPACITY).toDouble())
-        root.put("settings", settings)
+        return settings
+    }
 
+    /** 把备份里的 settings 对象写回本机（字段缺失时用默认值；glassOpacity 缺失时保留当前值） */
+    suspend fun applySettings(settings: JSONObject) {
+        val hidden = mutableSetOf<String>()
+        settings.optJSONArray("hiddenTabs")?.let { arr ->
+            for (i in 0 until arr.length()) hidden.add(arr.getString(i))
+        }
+        appContext.settingsDataStore.edit { prefs ->
+            prefs[hiddenTabsKey] = hidden
+            prefs[themeModeKey] =
+                if (settings.optString("themeMode", THEME_LIGHT) == THEME_DARK) THEME_DARK else THEME_LIGHT
+            prefs[timeFormat24hKey] = settings.optBoolean("timeFormat24h", true)
+            // 老备份里没有 glassOpacity 时保留当前值
+            if (settings.has("glassOpacity")) {
+                prefs[glassOpacityKey] = settings
+                    .optDouble("glassOpacity", DEFAULT_GLASS_OPACITY.toDouble())
+                    .toFloat()
+                    .coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+            }
+        }
+    }
+
+    /**
+     * 仅设置项的旧版备份（schemaVersion = 1，保留给旧备份兼容与单元测试）。
+     * App 内「导出备份」已改走 data/backup/BackupManager（schemaVersion = 2，含全部模块数据）。
+     */
+    suspend fun buildBackupJson(): String {
+        val root = JSONObject()
+        root.put("app", APP_TAG)
+        root.put("schemaVersion", 1)
+        root.put("exportedAt", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
+        root.put("settings", snapshotSettings())
         // 今日待办 / 健身 / 文档 / 私密记录的记录数据接入后，由母会话在这里补充
         root.put("modules", JSONObject())
-
         return root.toString(2)
     }
 
-    /** 从备份 JSON 恢复设置；格式不对返回 false 且不改动任何数据 */
+    /** 从备份 JSON 恢复设置（兼容 schemaVersion 1 与 2；模块数据由 BackupManager 负责）；格式不对返回 false 且不改动任何数据 */
     suspend fun restoreBackupJson(json: String): Boolean {
         return try {
             val root = JSONObject(json)
             if (root.optString("app") != APP_TAG) return false
-            if (root.optInt("schemaVersion", 0) != 1) return false
+            val version = root.optInt("schemaVersion", 0)
+            if (version != 1 && version != 2) return false
             val settings = root.optJSONObject("settings") ?: return false
-
-            val hidden = mutableSetOf<String>()
-            settings.optJSONArray("hiddenTabs")?.let { arr ->
-                for (i in 0 until arr.length()) hidden.add(arr.getString(i))
-            }
-
-            appContext.settingsDataStore.edit { prefs ->
-                prefs[hiddenTabsKey] = hidden
-                prefs[themeModeKey] =
-                    if (settings.optString("themeMode", THEME_LIGHT) == THEME_DARK) THEME_DARK else THEME_LIGHT
-                prefs[timeFormat24hKey] = settings.optBoolean("timeFormat24h", true)
-                // 老备份里没有 glassOpacity 时保留当前值
-                if (settings.has("glassOpacity")) {
-                    prefs[glassOpacityKey] = settings
-                        .optDouble("glassOpacity", DEFAULT_GLASS_OPACITY.toDouble())
-                        .toFloat()
-                        .coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
-                }
-            }
+            applySettings(settings)
             true
         } catch (e: Exception) {
             false
