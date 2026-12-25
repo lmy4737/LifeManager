@@ -2,6 +2,7 @@ package com.lifemanager.app.ui.fitness
 
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -187,9 +188,9 @@ private fun ExerciseCard(
         }
     }
     if (showImages && images.isNotEmpty()) {
-        ExerciseImagesDialog(
+        ExerciseImageViewerDialog(
             repository = repository,
-            title = "「${exercise.name}」的图片（${images.size} 张）",
+            title = "「${exercise.name}」的图片",
             files = images,
             onDismiss = { showImages = false },
         )
@@ -242,6 +243,8 @@ internal fun ExerciseEditPage(
     // 正在放大预览的图片文件名（空串表示没有打开预览）
     var previewFile by rememberSaveable(exercise?.id) { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
+    // 正在把相册里选中的多张图片压缩导入（导入期间禁用保存 / 返回 / 再选图）
+    var importing by remember { mutableStateOf(false) }
     val savedFlag = remember(exercise?.id) { booleanArrayOf(false) }
     // 本次刚复制进来、还没入库的新图片：保存失败或没保存就返回时要清掉
     val pendingImages = images.filter { it !in originalImages }
@@ -253,36 +256,70 @@ internal fun ExerciseEditPage(
     val repsValid = isPositiveIntInputValid(repsText)
     val setsValid = isPositiveIntInputValid(setsText)
     val canSave = trimmedName.isNotEmpty() && !duplicateName &&
-        weightValid && repsValid && setsValid && !saving
+        weightValid && repsValid && setsValid && !saving && !importing
 
+    // 系统相册多选：一次最多选 MAX 张（剩余位置不足时只保留先选的几张，多余的提示并忽略）
     val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
+        ActivityResultContracts.PickMultipleVisualMedia(FitnessRepository.MAX_EXERCISE_IMAGES)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                val imported = repository.importImage(uri)
-                when {
-                    imported == null -> Toast.makeText(
-                        context,
-                        "图片读取失败，请换一张试试",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    images.size >= FitnessRepository.MAX_EXERCISE_IMAGES -> {
-                        repository.discardImage(imported)
-                        Toast.makeText(
+                importing = true
+                try {
+                    val remaining = (FitnessRepository.MAX_EXERCISE_IMAGES - images.size).coerceAtLeast(0)
+                    val picked = uris.take(remaining)
+                    val imported = ArrayList<String>(picked.size)
+                    var failed = 0
+                    for (uri in picked) {
+                        val name = repository.importImage(uri)
+                        if (name == null) failed++ else imported += name
+                    }
+                    if (imported.isNotEmpty()) {
+                        images = images + imported
+                    }
+                    val skipped = uris.size - picked.size
+                    when {
+                        picked.isEmpty() -> Toast.makeText(
                             context,
                             "最多添加 ${FitnessRepository.MAX_EXERCISE_IMAGES} 张图片",
                             Toast.LENGTH_SHORT,
                         ).show()
+                        failed == 0 && skipped == 0 -> Unit
+                        skipped > 0 && failed == 0 -> Toast.makeText(
+                            context,
+                            "最多 ${FitnessRepository.MAX_EXERCISE_IMAGES} 张图片，已保留先选的 ${imported.size} 张",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        imported.isEmpty() -> Toast.makeText(
+                            context,
+                            "图片读取失败，请换一张试试",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        skipped > 0 -> Toast.makeText(
+                            context,
+                            "有 $failed 张读取失败、$skipped 张超出上限，已添加 ${imported.size} 张",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        else -> Toast.makeText(
+                            context,
+                            "有 $failed 张图片读取失败，已添加 ${imported.size} 张",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
-                    else -> images = images + imported
+                } finally {
+                    importing = false
                 }
             }
         }
     }
+    val launchImagePicker: () -> Unit = {
+        imagePicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
 
     val removeImage: (String) -> Unit = { file ->
-        if (!saving) {
+        if (!saving && !importing) {
             images = images.filterNot { it == file }
             if (previewFile == file) previewFile = ""
             // 本次刚选的新图还没入库，移除时直接删掉；已入库的旧图等保存成功后再由仓库删
@@ -292,9 +329,9 @@ internal fun ExerciseEditPage(
         }
     }
 
-    // 返回：保存中先忽略；没保存就离开时，删掉本次刚复制进来还没入库的新图片
+    // 返回：保存或导入图片中先忽略；没保存就离开时，删掉本次刚复制进来还没入库的新图片
     val handleBack: () -> Unit = {
-        if (!saving) {
+        if (!saving && !importing) {
             if (!savedFlag[0]) {
                 pendingImages.forEach { repository.discardImageNow(it) }
             }
@@ -386,21 +423,22 @@ internal fun ExerciseEditPage(
             }
 
             Text(
-                text = "图片（可选，最多 ${FitnessRepository.MAX_EXERCISE_IMAGES} 张，点图片可放大）",
+                text = "图片（可选，最多 ${FitnessRepository.MAX_EXERCISE_IMAGES} 张，可一次多选，点图片全屏查看）",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val imageActionEnabled = !saving && !importing
             if (images.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(Dimens.imagePreviewHeight)
                         .frostedGlass(MaterialTheme.shapes.medium)
-                        .clickable(enabled = !saving) { imagePicker.launch(arrayOf("image/*")) },
+                        .clickable(enabled = imageActionEnabled, onClick = launchImagePicker),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "＋ 添加图片",
+                        text = if (importing) "正在导入图片…" else "＋ 添加图片",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -415,7 +453,7 @@ internal fun ExerciseEditPage(
                             ExerciseImageEditTile(
                                 repository = repository,
                                 fileName = file,
-                                enabled = !saving,
+                                enabled = imageActionEnabled,
                                 onPreview = { previewFile = file },
                                 onRemove = { removeImage(file) },
                                 modifier = Modifier.weight(1f),
@@ -428,11 +466,11 @@ internal fun ExerciseEditPage(
                                 .weight(1f)
                                 .aspectRatio(1f)
                                 .frostedGlass(MaterialTheme.shapes.medium)
-                                .clickable(enabled = !saving) { imagePicker.launch(arrayOf("image/*")) },
+                                .clickable(enabled = imageActionEnabled, onClick = launchImagePicker),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "＋ 添加图片",
+                                text = if (importing) "导入中…" else "＋ 添加图片",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
@@ -516,11 +554,13 @@ internal fun ExerciseEditPage(
         }
     }
 
-    if (previewFile.isNotEmpty() && previewFile in images) {
-        ExerciseImagesDialog(
+    val previewIndex = images.indexOf(previewFile)
+    if (previewFile.isNotEmpty() && previewIndex >= 0) {
+        ExerciseImageViewerDialog(
             repository = repository,
-            title = "图片预览",
-            files = listOf(previewFile),
+            title = "动作图片",
+            files = images,
+            initialPage = previewIndex,
             onDismiss = { previewFile = "" },
         )
     }

@@ -234,9 +234,9 @@ private fun PlanEntryRow(
         }
     }
     if (showImages && images.isNotEmpty()) {
-        ExerciseImagesDialog(
+        ExerciseImageViewerDialog(
             repository = repository,
-            title = "「${exercise?.name.orEmpty()}」的图片（${images.size} 张）",
+            title = "「${exercise?.name.orEmpty()}」的图片",
             files = images,
             onDismiss = { showImages = false },
         )

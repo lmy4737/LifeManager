@@ -9,11 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.Icon
@@ -22,7 +22,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -36,7 +35,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.lifemanager.app.data.fitness.FitnessImageStore
 import com.lifemanager.app.data.fitness.FitnessRepository
-import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.frostedGlass
 import com.lifemanager.app.ui.theme.Dimens
 
@@ -191,32 +189,57 @@ internal fun ExerciseThumb(
 }
 
 /**
- * 动作图片查看弹窗（液态玻璃外壳）：按顺序竖向展示这个动作的全部图片（最多 3 张，可滚动），
- * 图片按 Dimens.imagePreviewHeight 高度等比缩放完整显示（不裁剪），底部「关闭」。
- * 动作库卡片、计划当天条目行的缩略图点开后查看全部图片；编辑页点某张图只传这一张做单图放大预览。
+ * 动作图片全屏查看浮层（液态玻璃铺满整屏）：
+ * 顶部标题 + 「关闭」小按钮，中间横向滑动逐张查看全屏大图（ContentScale.Fit 完整显示、不裁剪），
+ * 多张时底部显示「当前 / 总数」页码；点「关闭」或系统返回键退出。
+ * 动作库卡片、计划当天条目行的缩略图点开查看该动作全部图片；编辑页点某张图从这张开始全屏查看。
  */
 @Composable
-internal fun ExerciseImagesDialog(
+internal fun ExerciseImageViewerDialog(
     repository: FitnessRepository,
     title: String,
     files: List<String>,
+    initialPage: Int = 0,
     onDismiss: () -> Unit,
 ) {
-    FitnessGlassDialog(onDismissRequest = onDismiss) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+    if (files.isEmpty()) return
+    FitnessFullscreenGlassDialog(onDismissRequest = onDismiss) {
+        val pagerState = rememberPagerState(
+            initialPage = initialPage.coerceIn(0, files.lastIndex),
+            pageCount = { files.size },
         )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(horizontal = Dimens.gapMd, vertical = Dimens.gapSm),
             verticalArrangement = Arrangement.spacedBy(Dimens.gapSm),
         ) {
-            files.forEach { fileName ->
-                key(fileName) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                SmallGlassButton(text = "关闭", onClick = onDismiss)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    val fileName = files[page]
                     val state = rememberFitnessImage(
                         repository = repository,
                         fileName = fileName,
@@ -228,30 +251,38 @@ internal fun ExerciseImagesDialog(
                             bitmap = bitmap,
                             contentDescription = "动作图片",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(Dimens.imagePreviewHeight)
-                                .frostedGlass(MaterialTheme.shapes.medium),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     } else {
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(Dimens.imagePreviewHeight)
-                                .frostedGlass(MaterialTheme.shapes.medium),
+                            modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = if (state.loading) "正在读取图片…" else "图片无法显示",
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
+                if (files.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = Dimens.gapSm)
+                            .frostedGlass(MaterialTheme.shapes.medium)
+                            .padding(horizontal = Dimens.gapMd, vertical = Dimens.gapXs),
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${files.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
         }
-        AppButton(text = "关闭", onClick = onDismiss)
     }
 }
 

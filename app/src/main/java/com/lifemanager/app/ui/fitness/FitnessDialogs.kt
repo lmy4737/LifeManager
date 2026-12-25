@@ -2,14 +2,18 @@ package com.lifemanager.app.ui.fitness
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
@@ -64,6 +68,28 @@ internal fun FitnessGlassDialog(
                 .fitnessGlassDialogSurface(MaterialTheme.shapes.large)
                 .padding(Dimens.cardPadding),
             verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
+            content = content,
+        )
+    }
+}
+
+/**
+ * 全屏液态玻璃浮层（全屏图片查看用）：同样「可读性底板 + Modifier.liquidGlass」，只是形状为铺满整屏的矩形、
+ * 不套外边距，内容区拿到 BoxScope 自行摆放（顶部标题与关闭、中间全屏大图、底部页码）。
+ */
+@Composable
+internal fun FitnessFullscreenGlassDialog(
+    onDismissRequest: () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .fitnessGlassDialogSurface(RectangleShape),
             content = content,
         )
     }
