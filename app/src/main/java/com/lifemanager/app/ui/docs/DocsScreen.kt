@@ -74,8 +74,8 @@ private val UPDATED_AT_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("
  * 文档（Markdown 仓库）模块入口，签名与路由由母会话的 LifeManagerApp 接通。
  *
  * 三种状态都在本 composable 内用状态切换：
- * - 列表页（默认）：导入 / 新建 / 搜索 / 重命名 / 删除
- * - 阅读页：Markwon 渲染 Markdown，提供「编辑」入口
+ * - 列表页（默认）：导入 / 搜索 / 重命名 / 删除
+ * - 阅读页：Markwon 渲染 Markdown（含文档自带的文字颜色），提供「编辑」入口
  * - 编辑页：多行输入原始 Markdown，保存写回并回到阅读页，未保存离开先确认
  */
 @Composable
@@ -133,17 +133,13 @@ fun DocsScreen(
                 activeId = id
                 mode = MODE_READ
             },
-            onCreated = { id ->
-                activeId = id
-                mode = MODE_EDIT
-            },
             modifier = modifier,
         )
     }
 }
 
 /**
- * 文档仓库列表页：顶部 PageHeader + 搜索框 + 导入/新建 + 列表（按最近更新时间倒序）。
+ * 文档仓库列表页：顶部 PageHeader + 搜索框 + 导入 + 列表（按最近更新时间倒序）。
  */
 @Composable
 private fun DocsListPage(
@@ -154,7 +150,6 @@ private fun DocsListPage(
     onQueryChange: (String) -> Unit,
     onBack: () -> Unit,
     onOpenDoc: (String) -> Unit,
-    onCreated: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -181,7 +176,6 @@ private fun DocsListPage(
         docs.filter { it.id in hitIds }
     }
 
-    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var renameId by rememberSaveable { mutableStateOf("") }
     var deleteId by rememberSaveable { mutableStateOf("") }
 
@@ -214,7 +208,7 @@ private fun DocsListPage(
         PageContainer(modifier = Modifier.padding(inner)) {
             PageHeader(
                 title = "文档",
-                subtitle = "本地 Markdown 仓库：导入或新建，随时阅读和编辑。",
+                subtitle = "本地 Markdown 仓库：把手机里的 .md 导进来，随时阅读和编辑。",
             )
 
             OutlinedTextField(
@@ -250,28 +244,17 @@ private fun DocsListPage(
                 colors = docsFieldColors(),
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
-            ) {
-                AppButton(
-                    text = "导入 .md",
-                    onClick = { importLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.weight(1f),
-                )
-                AppButton(
-                    text = "＋ 新建文档",
-                    onClick = { showCreateDialog = true },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            AppButton(
+                text = "导入 .md",
+                onClick = { importLauncher.launch(arrayOf("*/*")) },
+            )
 
             when {
                 !loaded -> Unit
                 docs.isEmpty() -> EmptyState(
                     icon = Icons.AutoMirrored.Filled.List,
                     title = "还没有文档",
-                    hint = "点上面的「导入 .md」从手机选文件，或「＋ 新建文档」写一篇。",
+                    hint = "点上面的「导入 .md」从手机里选一个 Markdown 文件。",
                 )
                 computing -> Unit
                 visibleDocs.isEmpty() -> EmptyState(
@@ -304,27 +287,6 @@ private fun DocsListPage(
                 }
             }
         }
-    }
-
-    if (showCreateDialog) {
-        DocNameDialog(
-            title = "新建文档",
-            confirmText = "创建",
-            initialName = "",
-            existingKeys = docs.mapTo(HashSet()) { it.id.lowercase(Locale.ROOT) },
-            onDismiss = { showCreateDialog = false },
-            onConfirm = { name ->
-                scope.launch {
-                    val result = runCatching { repository.create(name) }
-                    result.onSuccess { meta ->
-                        showCreateDialog = false
-                        onCreated(meta.id)
-                    }.onFailure { error ->
-                        Toast.makeText(context, error.message ?: "创建失败，请重试", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
-        )
     }
 
     val renamingDoc = docs.firstOrNull { it.id == renameId }
@@ -434,7 +396,7 @@ private fun DocRow(
 }
 
 /**
- * 新建 / 重命名共用的文件名输入弹窗：
+ * 重命名用的文件名输入弹窗：
  * 自动补 .md；空名、路径字符、重名（不区分大小写）都会实时提示并禁用确认按钮。
  */
 @Composable

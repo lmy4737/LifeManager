@@ -97,7 +97,7 @@ internal fun DocsReadPage(
                 }
             }
 
-            Footnote("内容读取自本地 .md 文件。图片暂不加载，只显示替代文字（alt）。")
+            Footnote("内容读取自本地 .md 文件；文中的 <font color> / <span style> 颜色标签按原色显示，图片暂不加载，只显示替代文字（alt）。")
         }
     }
 }
@@ -213,7 +213,8 @@ internal fun DocsEditPage(
 /**
  * Markwon 渲染的 Markdown 正文。
  * 用 AndroidView 包 TextView（Markwon 原生输出 Spanned，表格 / 任务列表等 Span 在 TextView 里完整生效），
- * 所有颜色（正文、链接、引用、行内代码、代码块、表格边框与底色）都从 MaterialTheme.colorScheme 取；
+ * 所有界面配色（正文、链接、引用、行内代码、代码块、表格边框与底色）都从 MaterialTheme.colorScheme 取；
+ * 文档内容自带的文字颜色（<font color> / <span style="color:...">）由 [HtmlColorPlugin] 按原色渲染。
  * 正文基础字号沿用系统默认（随系统字体缩放），标题/代码的相对字号由 Markwon 主题控制，页面里不写死字号数值。
  * 未注册图片加载插件：图片一律不联网加载，由 Markwon 默认渲染为 alt 文本（无 alt 时显示占位符）。
  */
@@ -225,6 +226,7 @@ private fun MarkdownBody(text: String) {
 
     val markwon = remember(context, colorScheme, density) {
         Markwon.builder(context)
+            .usePlugin(HtmlColorPlugin.create())
             .usePlugin(object : AbstractMarkwonPlugin() {
                 override fun configureTheme(builder: MarkwonTheme.Builder) {
                     builder

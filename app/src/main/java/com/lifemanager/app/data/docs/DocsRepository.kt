@@ -25,8 +25,7 @@ import java.util.Locale
  * - [docs]：所有文档元数据，按最近更新时间倒序，任何写操作成功后自动重新发射
  * - [read] / [save]：读正文 / 写回正文并刷新更新时间
  * - [importDoc]：导入外部 .md（重名自动追加 -1 / -2 …，不覆盖已有文档）
- * - [create]：新建空文档（自动补 .md，禁止空名 / 非法字符 / 重名）
- * - [rename] / [delete]：重命名（同步改正文文件名，规则同新建）/ 物理删除
+ * - [rename] / [delete]：重命名（同步改正文文件名，自动补 .md、禁止空名 / 非法字符 / 重名）/ 物理删除
  * - [search]：按「文件名 + 正文内容」匹配，不区分大小写
  *
  * 文档 id 就是文件名（[DocMeta.id] == [DocMeta.fileName]）。所有读写都在 IO 调度器上执行，
@@ -79,28 +78,6 @@ class DocsRepository(
         DocMeta(fileName = finalName, createdAt = now, updatedAt = now)
     }
 
-    /**
-     * 新建一篇空文档：自动补 .md；空名、非法路径字符、重名（不区分大小写）都会抛出
-     * [IllegalArgumentException]，message 可直接展示给用户。
-     */
-    suspend fun create(name: String): DocMeta = write { db ->
-        validateDocName(name)?.let { throw IllegalArgumentException(it) }
-        val normalized = normalizeDocName(name)
-        require(!nameTaken(db, normalized, ignoreId = null)) { "已存在同名文档" }
-        ensureDir()
-        val now = clock.millis()
-        val file = File(dir, normalized)
-        val createdFile = !file.exists()
-        if (createdFile) file.writeText("", Charsets.UTF_8)
-        try {
-            insertMeta(db, normalized, now, now)
-        } catch (e: Exception) {
-            if (createdFile) file.delete()
-            throw e
-        }
-        DocMeta(fileName = normalized, createdAt = now, updatedAt = now)
-    }
-
     /** 读取文档正文；文档不存在（或文件名非法）时返回 null */
     suspend fun read(id: String): String? = withContext(ioDispatcher) {
         readContentFile(id)
@@ -130,7 +107,8 @@ class DocsRepository(
     }
 
     /**
-     * 重命名文档：规则同新建（自动补 .md、禁止空名 / 非法字符 / 与其他文档重名，不区分大小写）。
+     * 重命名文档：自动补 .md；空名、非法路径字符、与其他文档重名（不区分大小写）都会抛出
+     * [IllegalArgumentException]，message 可直接展示给用户。
      * 正文文件会同步改名；重命名不改变 updatedAt（内容没变，列表顺序保持稳定）。
      * 新旧名字完全相同时直接返回原元数据。
      */

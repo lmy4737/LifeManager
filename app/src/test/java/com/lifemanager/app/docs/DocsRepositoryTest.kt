@@ -27,7 +27,7 @@ import java.util.UUID
 
 /**
  * 文档仓库（docs.db + filesDir/docs 下的 .md 文件）测试：
- * 导入保存 / 新建 / 读取 / 保存修改重新排序 / 重命名 / 删除 /
+ * 导入保存 / 读取 / 保存修改重新排序 / 重命名 / 删除 /
  * 文件名与正文搜索（不区分大小写）/ 重名自动加后缀 / 重开仓库数据仍在。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -121,31 +121,7 @@ class DocsRepositoryTest {
         assertEquals(docsDir.canonicalPath, File(docsDir, messy.fileName).parentFile?.canonicalPath)
     }
 
-    // ---------- 新建 ----------
-
-    @Test
-    fun create_createsEmptyDoc_andRejectsInvalidOrDuplicateNames() = runBlocking {
-        val meta = repo.create("草稿")
-        assertEquals("草稿.md", meta.fileName)
-        assertEquals("草稿", meta.title)
-        assertEquals("", repo.read(meta.id))
-        assertEquals("", File(docsDir, "草稿.md").readText(Charsets.UTF_8))
-
-        // 空名 / 路径字符 / 以点开头 都拒绝
-        assertEquals("文件名不能为空", expectIllegalArgument { repo.create("   ") })
-        assertEquals("文件名不能为空", expectIllegalArgument { repo.create(".md") })
-        assertTrue(expectIllegalArgument { repo.create("a/b") }.contains("/"))
-        assertTrue(expectIllegalArgument { repo.create("a\\b") }.contains("\\"))
-        assertTrue(expectIllegalArgument { repo.create("a:b") }.contains(":"))
-        assertTrue(expectIllegalArgument { repo.create(".hidden") }.contains("点"))
-
-        // 重名（含大小写不同、带不带 .md）都拒绝
-        assertEquals("已存在同名文档", expectIllegalArgument { repo.create("草稿") })
-        assertEquals("已存在同名文档", expectIllegalArgument { repo.create("草稿.md") })
-        assertEquals("已存在同名文档", expectIllegalArgument { repo.create("草稿.MD") })
-
-        assertEquals(1, repo.docs.first().size)
-    }
+    // ---------- 文件名规则 ----------
 
     @Test
     fun nameRules_normalizeAndValidate() {
@@ -176,9 +152,9 @@ class DocsRepositoryTest {
 
     @Test
     fun save_writesBackContent_updatesUpdatedAt_andReordersByRecent() = runBlocking {
-        val a = repo.create("A")
+        val a = repo.importDoc("A", "")
         clock.advanceMillis(1_000)
-        val b = repo.create("B")
+        val b = repo.importDoc("B", "")
 
         // B 更新，排在最前
         assertEquals(listOf("B.md", "A.md"), repo.docs.first().map { it.fileName })
@@ -206,8 +182,7 @@ class DocsRepositoryTest {
 
     @Test
     fun rename_renamesFile_keepsContentAndValidation() = runBlocking {
-        val doc = repo.create("旧名字")
-        repo.save(doc.id, "正文内容")
+        val doc = repo.importDoc("旧名字", "正文内容")
         clock.advanceMillis(5_000)
         val before = repo.docs.first().single()
 
@@ -224,8 +199,8 @@ class DocsRepositoryTest {
         assertEquals("正文内容", repo.read("新名字.md"))
         assertEquals(listOf("新名字.md"), repo.docs.first().map { it.fileName })
 
-        // 重命名规则同新建：非法字符、重名（不区分大小写）都拒绝
-        val other = repo.create("别的")
+        // 重命名自动补 .md；非法字符、重名（不区分大小写）都拒绝
+        val other = repo.importDoc("别的", "")
         assertTrue(expectIllegalArgument { repo.rename(renamed.id, "a/b") }.contains("/"))
         assertEquals("文件名不能为空", expectIllegalArgument { repo.rename(renamed.id, "  ") })
         assertEquals("已存在同名文档", expectIllegalArgument { repo.rename(renamed.id, other.title) })
@@ -243,9 +218,8 @@ class DocsRepositoryTest {
 
     @Test
     fun delete_removesDocAndFile() = runBlocking {
-        val keep = repo.create("保留")
-        val remove = repo.create("删掉")
-        repo.save(remove.id, "要删的正文")
+        val keep = repo.importDoc("保留", "")
+        val remove = repo.importDoc("删掉", "要删的正文")
         assertTrue(File(docsDir, "删掉.md").exists())
 
         repo.delete(remove.id)
@@ -290,7 +264,7 @@ class DocsRepositoryTest {
 
     @Test
     fun search_reflectsSavedEdits() = runBlocking {
-        val doc = repo.create("随记")
+        val doc = repo.importDoc("随记", "")
         assertTrue(repo.search("新加的词").isEmpty())
 
         repo.save(doc.id, "这里新加的词——搜索应该能命中")
@@ -307,19 +281,19 @@ class DocsRepositoryTest {
     fun reopeningRepository_keepsDocsContentAndSearch() = runBlocking {
         val imported = repo.importDoc("导入的.md", "# 一直保存\n\nreopen me")
         clock.advanceMillis(1_000)
-        val created = repo.create("新建的")
-        repo.save(created.id, "保存后的内容 unique-token")
+        val second = repo.importDoc("第二篇", "")
+        repo.save(second.id, "保存后的内容 unique-token")
         repo.close()
 
         val reopened = DocsRepository(context, clock = clock, dbName = dbName, docsDir = docsDir)
         try {
             val docs = reopened.docs.first()
-            assertEquals(listOf(created.id, imported.id), docs.map { it.fileName })
+            assertEquals(listOf(second.id, imported.id), docs.map { it.fileName })
             assertEquals("# 一直保存\n\nreopen me", reopened.read(imported.id))
-            assertEquals("保存后的内容 unique-token", reopened.read(created.id))
-            assertEquals(listOf(created.id), reopened.search("UNIQUE-TOKEN").map { it.id })
-            // 重开后重名判断仍然生效
-            assertEquals("已存在同名文档", expectIllegalArgument { reopened.create("新建的") })
+            assertEquals("保存后的内容 unique-token", reopened.read(second.id))
+            assertEquals(listOf(second.id), reopened.search("UNIQUE-TOKEN").map { it.id })
+            // 重开后重名校验仍然生效
+            assertEquals("已存在同名文档", expectIllegalArgument { reopened.rename(second.id, "导入的") })
         } finally {
             reopened.close()
         }

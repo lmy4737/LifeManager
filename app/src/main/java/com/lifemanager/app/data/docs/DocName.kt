@@ -30,7 +30,7 @@ private fun docBaseName(raw: String): String {
 fun normalizeDocName(raw: String): String = docBaseName(raw) + DOC_EXT
 
 /**
- * 校验用户输入的文件名（新建 / 重命名共用）。
+ * 校验用户输入的文件名（重命名用）。
  * 返回 null 表示格式合法；否则返回可直接展示给用户的中文错误提示。
  * 重名检查需要现有文档列表，由调用方（页面或仓库）另行判断。
  */
