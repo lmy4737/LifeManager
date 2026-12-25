@@ -128,7 +128,7 @@ internal fun PlanDetailPage(
                 text = "＋ 添加动作到第 $dayIndex 天",
                 onClick = onAddExercise,
             )
-            Footnote("同一天里同一个动作只能放一次，不同天可以重复安排；修改当天数值时，可选择是否同时写回动作的默认值。")
+            Footnote("同一天里同一个动作只能放一次，不同天可以重复安排；编辑某天数值并开启「同时设为默认」时，动作默认值和其他天里跟随默认值的同一动作会一起更新，单独改过的天不受影响。")
         }
     }
 
@@ -206,8 +206,9 @@ private fun PlanEntryRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val summary = formatEntrySummary(entry.weightKg, entry.reps, entry.sets)
             Text(
-                text = formatEntrySummary(entry.weightKg, entry.reps, entry.sets),
+                text = if (entry.followDefault) summary else "$summary · 单独设置",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -241,7 +242,8 @@ private fun EditPlanEntryDialog(
     }
     var repsText by rememberSaveable(entry.id) { mutableStateOf(entry.reps?.toString() ?: "") }
     var setsText by rememberSaveable(entry.id) { mutableStateOf(entry.sets?.toString() ?: "") }
-    var applyToDefault by rememberSaveable(entry.id) { mutableStateOf(true) }
+    // 跟随默认值的条目默认开启；之前关闭开关单独设置过的条目默认关闭，避免一打开就把别的天也改掉
+    var applyToDefault by rememberSaveable(entry.id) { mutableStateOf(entry.followDefault) }
 
     val weightValid = isWeightInputValid(weightText)
     val repsValid = isPositiveIntInputValid(repsText)
@@ -310,7 +312,7 @@ private fun EditPlanEntryDialog(
             checked = applyToDefault,
             onCheckedChange = { applyToDefault = it },
         )
-        Footnote("开启：这组数值会写回动作默认值，之后别的天再加这个动作会自动带入；关闭：只改第 $dayIndex 天，动作默认值和其他天都不变。")
+        Footnote("开启：这组数值会写回动作默认值，并同步更新该动作所有跟随默认值的已有安排（跨天、跨计划）；关闭：只改第 $dayIndex 天并标为「单独设置」，动作默认值和其他天都不变。")
         FitnessGlassDialogActions(
             confirmText = "保存",
             confirmEnabled = allValid,

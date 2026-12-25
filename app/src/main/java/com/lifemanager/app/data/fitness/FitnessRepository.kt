@@ -24,8 +24,11 @@ import java.util.Locale
  * 核心规则：
  * - 动作名称必填、去空格非空、全库唯一（不区分大小写）；默认数值（重量/组数/次数）均可空。
  * - 计划循环天数 1..14，默认 3 天；减少循环天数时同步裁掉被移除天里的全部条目。
- * - 把动作加到计划某天时，条目数值自动复制动作「当前的默认值」（哪个字段空，条目对应字段就空）。
- * - 编辑某天条目时可选择是否把这组数值同时写回动作默认值；关闭则只改这一天。
+ * - 把动作加到计划某天时，条目数值自动复制动作「当前的默认值」（哪个字段空，条目对应字段就空），并标记为跟随默认值。
+ * - 编辑某天条目时可选择是否把这组数值同时写回动作默认值：
+ *   开启 → 写回动作默认值，并同步更新该动作所有「跟随默认值」的已有条目（跨天、跨计划）；
+ *   关闭 → 只改这一天并标记为「单独设置」，动作默认值和其他天都不变。
+ * - 在动作编辑页直接修改默认数值，也会同步更新该动作所有「跟随默认值」的已有条目；单独设置过的条目不受影响。
  * - 同一计划同一天不允许重复添加同一个动作；不同天可以添加同一个动作。
  * - 删除动作：数据库级联删除它出现在所有计划里的条目，并删除它的图片文件；动作库以外的计划不受影响。
  * - 删除计划：数据库级联删除它的全部条目，动作库不受影响。
@@ -128,6 +131,7 @@ class FitnessRepository(
     /**
      * 编辑动作的名称、备注与默认数值（图片文件不在这里改，走 [setExerciseImage] / [removeExerciseImage]）。
      * 规则同新增：名称非空且不能与其他动作同名（不区分大小写，改回自己原名允许）。
+     * 默认数值变化时，会同步更新该动作在所有计划各天里「跟随默认值」的已有条目（单独设置过的条目不动）。
      */
     suspend fun updateExercise(
         id: Long,
@@ -144,33 +148,43 @@ class FitnessRepository(
             exerciseOf(db, id) ?: throw IllegalArgumentException("动作不存在")
             val key = exerciseNameKey(cleanName)
             require(!exerciseNameTaken(db, key, ignoreId = id)) { DUPLICATE_EXERCISE_MESSAGE }
-            val values = ContentValues().apply {
-                put(FitnessOpenHelper.COL_NAME, cleanName)
-                put(FitnessOpenHelper.COL_NAME_KEY, key)
-                if (cleanNote == null) putNull(FitnessOpenHelper.COL_NOTE) else put(FitnessOpenHelper.COL_NOTE, cleanNote)
-                if (defaultWeightKg == null) {
-                    putNull(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG)
-                } else {
-                    put(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG, defaultWeightKg)
+            db.inTransaction {
+                val values = ContentValues().apply {
+                    put(FitnessOpenHelper.COL_NAME, cleanName)
+                    put(FitnessOpenHelper.COL_NAME_KEY, key)
+                    if (cleanNote == null) putNull(FitnessOpenHelper.COL_NOTE) else put(FitnessOpenHelper.COL_NOTE, cleanNote)
+                    if (defaultWeightKg == null) {
+                        putNull(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG)
+                    } else {
+                        put(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG, defaultWeightKg)
+                    }
+                    if (defaultSets == null) {
+                        putNull(FitnessOpenHelper.COL_DEFAULT_SETS)
+                    } else {
+                        put(FitnessOpenHelper.COL_DEFAULT_SETS, defaultSets)
+                    }
+                    if (defaultReps == null) {
+                        putNull(FitnessOpenHelper.COL_DEFAULT_REPS)
+                    } else {
+                        put(FitnessOpenHelper.COL_DEFAULT_REPS, defaultReps)
+                    }
+                    put(FitnessOpenHelper.COL_UPDATED_AT, clock.millis())
                 }
-                if (defaultSets == null) {
-                    putNull(FitnessOpenHelper.COL_DEFAULT_SETS)
-                } else {
-                    put(FitnessOpenHelper.COL_DEFAULT_SETS, defaultSets)
-                }
-                if (defaultReps == null) {
-                    putNull(FitnessOpenHelper.COL_DEFAULT_REPS)
-                } else {
-                    put(FitnessOpenHelper.COL_DEFAULT_REPS, defaultReps)
-                }
-                put(FitnessOpenHelper.COL_UPDATED_AT, clock.millis())
+                db.update(
+                    FitnessOpenHelper.TABLE_EXERCISES,
+                    values,
+                    "${FitnessOpenHelper.COL_ID} = ?",
+                    arrayOf(id.toString()),
+                )
+                // 默认值变了：把跟随默认值的已有条目一起同步成新默认值（单独设置过的天不动）
+                db.update(
+                    FitnessOpenHelper.TABLE_PLAN_EXERCISES,
+                    entryValuesOf(defaultWeightKg, defaultSets, defaultReps),
+                    "${FitnessOpenHelper.COL_EXERCISE_ID} = ? AND ${FitnessOpenHelper.COL_FOLLOW_DEFAULT} = 1",
+                    arrayOf(id.toString()),
+                )
+                Unit
             }
-            db.update(
-                FitnessOpenHelper.TABLE_EXERCISES,
-                values,
-                "${FitnessOpenHelper.COL_ID} = ?",
-                arrayOf(id.toString()),
-            )
         }
     }
 
@@ -301,8 +315,8 @@ class FitnessRepository(
     // ---------- 计划某天的动作条目 ----------
 
     /**
-     * 把动作加到计划某天：条目数值自动复制动作当前的默认值（空字段保持为空），追加到该天末尾。
-     * 计划不存在、天数超出循环范围、动作不存在、该动作已在同一天，都会抛 [IllegalArgumentException]。
+     * 把动作加到计划某天：条目数值自动复制动作当前的默认值（空字段保持为空），追加到该天末尾，
+     * 并标记为「跟随默认值」。计划不存在、天数超出循环范围、动作不存在、该动作已在同一天，都会抛 [IllegalArgumentException]。
      */
     suspend fun addExerciseToDay(planId: Long, dayIndex: Int, exerciseId: Long): Long = write { db ->
         db.inTransaction {
@@ -332,6 +346,7 @@ class FitnessRepository(
                 }
                 put(FitnessOpenHelper.COL_POSITION, position)
                 put(FitnessOpenHelper.COL_CREATED_AT, clock.millis())
+                put(FitnessOpenHelper.COL_FOLLOW_DEFAULT, 1)
             }
             db.insertOrThrow(FitnessOpenHelper.TABLE_PLAN_EXERCISES, null, values)
         }
@@ -339,8 +354,9 @@ class FitnessRepository(
 
     /**
      * 编辑某天条目的重量 / 组数 / 次数（三个都可空）。
-     * [applyToDefault] 为 true 时同时把这组数值写回对应动作的默认值（之后别的天再加这个动作会自动带上）；
-     * 为 false 时只改这一条，动作默认值和其他天的条目都不变。
+     * [applyToDefault] 为 true 时：把这组数值写回对应动作的默认值，并同步更新该动作在所有计划各天里
+     * 「跟随默认值」的已有条目（当前条目也会重新标记为跟随）；单独设置过的条目保持原样。
+     * 为 false 时：只改这一条并标记为「单独设置」，动作默认值、其他天和其他计划都不变。
      */
     suspend fun updatePlanExercise(
         id: Long,
@@ -353,18 +369,17 @@ class FitnessRepository(
             validateDefaults(weightKg, sets, reps)
             val entry = entryOf(db, id) ?: throw IllegalArgumentException("条目不存在")
             db.inTransaction {
-                val entryValues = ContentValues().apply {
-                    if (weightKg == null) putNull(FitnessOpenHelper.COL_WEIGHT_KG) else put(FitnessOpenHelper.COL_WEIGHT_KG, weightKg)
-                    if (sets == null) putNull(FitnessOpenHelper.COL_SETS) else put(FitnessOpenHelper.COL_SETS, sets)
-                    if (reps == null) putNull(FitnessOpenHelper.COL_REPS) else put(FitnessOpenHelper.COL_REPS, reps)
-                }
-                db.update(
-                    FitnessOpenHelper.TABLE_PLAN_EXERCISES,
-                    entryValues,
-                    "${FitnessOpenHelper.COL_ID} = ?",
-                    arrayOf(id.toString()),
-                )
+                val syncedValues = entryValuesOf(weightKg, sets, reps)
                 if (applyToDefault) {
+                    val entryValues = ContentValues(syncedValues).apply {
+                        put(FitnessOpenHelper.COL_FOLLOW_DEFAULT, 1)
+                    }
+                    db.update(
+                        FitnessOpenHelper.TABLE_PLAN_EXERCISES,
+                        entryValues,
+                        "${FitnessOpenHelper.COL_ID} = ?",
+                        arrayOf(id.toString()),
+                    )
                     val exerciseValues = ContentValues().apply {
                         if (weightKg == null) {
                             putNull(FitnessOpenHelper.COL_DEFAULT_WEIGHT_KG)
@@ -388,6 +403,23 @@ class FitnessRepository(
                         exerciseValues,
                         "${FitnessOpenHelper.COL_ID} = ?",
                         arrayOf(entry.exerciseId.toString()),
+                    )
+                    // 同步该动作所有跟随默认值的已有条目（含当前条目，跨天、跨计划），单独设置过的条目不动
+                    db.update(
+                        FitnessOpenHelper.TABLE_PLAN_EXERCISES,
+                        syncedValues,
+                        "${FitnessOpenHelper.COL_EXERCISE_ID} = ? AND ${FitnessOpenHelper.COL_FOLLOW_DEFAULT} = 1",
+                        arrayOf(entry.exerciseId.toString()),
+                    )
+                } else {
+                    val entryValues = ContentValues(syncedValues).apply {
+                        put(FitnessOpenHelper.COL_FOLLOW_DEFAULT, 0)
+                    }
+                    db.update(
+                        FitnessOpenHelper.TABLE_PLAN_EXERCISES,
+                        entryValues,
+                        "${FitnessOpenHelper.COL_ID} = ?",
+                        arrayOf(id.toString()),
                     )
                 }
                 Unit
@@ -598,7 +630,16 @@ class FitnessRepository(
         },
         position = getInt(getColumnIndexOrThrow(FitnessOpenHelper.COL_POSITION)),
         createdAt = getLong(getColumnIndexOrThrow(FitnessOpenHelper.COL_CREATED_AT)),
+        followDefault = getInt(getColumnIndexOrThrow(FitnessOpenHelper.COL_FOLLOW_DEFAULT)) != 0,
     )
+
+    /** 条目三数值列（重量 / 组数 / 次数）的 ContentValues，空值写 NULL；默认值同步与条目更新共用 */
+    private fun entryValuesOf(weightKg: Double?, sets: Int?, reps: Int?): ContentValues =
+        ContentValues().apply {
+            if (weightKg == null) putNull(FitnessOpenHelper.COL_WEIGHT_KG) else put(FitnessOpenHelper.COL_WEIGHT_KG, weightKg)
+            if (sets == null) putNull(FitnessOpenHelper.COL_SETS) else put(FitnessOpenHelper.COL_SETS, sets)
+            if (reps == null) putNull(FitnessOpenHelper.COL_REPS) else put(FitnessOpenHelper.COL_REPS, reps)
+        }
 
     private fun requireExerciseName(name: String): String {
         val clean = name.trim()
@@ -675,7 +716,8 @@ class FitnessRepository(
         private const val ENTRY_COLUMNS =
             "${FitnessOpenHelper.COL_ID}, ${FitnessOpenHelper.COL_PLAN_ID}, ${FitnessOpenHelper.COL_DAY_INDEX}, " +
                 "${FitnessOpenHelper.COL_EXERCISE_ID}, ${FitnessOpenHelper.COL_WEIGHT_KG}, ${FitnessOpenHelper.COL_SETS}, " +
-                "${FitnessOpenHelper.COL_REPS}, ${FitnessOpenHelper.COL_POSITION}, ${FitnessOpenHelper.COL_CREATED_AT}"
+                "${FitnessOpenHelper.COL_REPS}, ${FitnessOpenHelper.COL_POSITION}, ${FitnessOpenHelper.COL_CREATED_AT}, " +
+                "${FitnessOpenHelper.COL_FOLLOW_DEFAULT}"
 
         @Volatile
         private var sharedInstance: FitnessRepository? = null

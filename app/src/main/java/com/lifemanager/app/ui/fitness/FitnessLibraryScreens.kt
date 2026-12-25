@@ -480,7 +480,7 @@ internal fun ExerciseEditPage(
                 enabled = canSave,
                 onClick = save,
             )
-            Footnote("默认数值不会显示在动作卡片上；把动作加到计划某天时会自动带入。也可以先留空，之后在计划里或这里再填。")
+            Footnote("默认数值不会显示在动作卡片上；把动作加到计划某天时会自动带入，修改这里也会同步更新各天里跟随默认值的安排（单独改过的天不受影响）。")
         }
     }
 }

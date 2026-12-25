@@ -391,10 +391,13 @@ class FitnessRepositoryTest {
         assertEquals(70.0, day1Entry.weightKg!!, 0.0)
         assertEquals(5, day1Entry.sets)
         assertEquals(10, day1Entry.reps)
+        // 关闭开关后这一天标记为「单独设置」，之后默认值再变也不会动它
+        assertFalse(day1Entry.followDefault)
         val day2Entry = repo.setsFor(plan, 2).first().single()
         assertEquals(60.0, day2Entry.weightKg!!, 0.0)
         assertEquals(4, day2Entry.sets)
         assertEquals(8, day2Entry.reps)
+        assertTrue(day2Entry.followDefault)
         val exercise = repo.exercises.first().single()
         assertEquals(60.0, exercise.defaultWeightKg!!, 0.0)
         assertEquals(4, exercise.defaultSets)
@@ -414,6 +417,7 @@ class FitnessRepositoryTest {
         assertNull(cleared.weightKg)
         assertNull(cleared.sets)
         assertNull(cleared.reps)
+        assertFalse(cleared.followDefault)
         assertEquals(60.0, repo.exercises.first().single().defaultWeightKg!!, 0.0)
 
         // 非法数值与不存在的条目被拒绝
@@ -450,23 +454,181 @@ class FitnessRepositoryTest {
         assertEquals(5, day2Entry.sets)
         assertEquals(6, day2Entry.reps)
 
-        // 开启开关时把数值全部留空 → 默认值也一并清空，之后新加的天三个数值都是空
+        // 开启开关时把数值全部留空 → 默认值也一并清空，之前跟随默认值的第 2 天也同步清空
         repo.updatePlanExercise(d1, weightKg = null, sets = null, reps = null, applyToDefault = true)
         val clearedExercise = repo.exercises.first().single()
         assertNull(clearedExercise.defaultWeightKg)
         assertNull(clearedExercise.defaultSets)
         assertNull(clearedExercise.defaultReps)
+        val syncedDay2 = repo.setsFor(plan, 2).first().single()
+        assertNull(syncedDay2.weightKg)
+        assertNull(syncedDay2.sets)
+        assertNull(syncedDay2.reps)
+        assertTrue(syncedDay2.followDefault)
+        // 之后新加的第 3 天三个数值也都是空
         val d3 = repo.addExerciseToDay(plan, 3, a)
         val day3Entry = repo.setsFor(plan, 3).first().single()
         assertEquals(d3, day3Entry.id)
         assertNull(day3Entry.weightKg)
         assertNull(day3Entry.sets)
         assertNull(day3Entry.reps)
-        // 第 2 天之前拷贝的数值不受影响（只有动作默认值和第 1 天变了）
-        val untouchedDay2 = repo.setsFor(plan, 2).first().single()
-        assertEquals(65.5, untouchedDay2.weightKg!!, 0.0)
-        assertEquals(5, untouchedDay2.sets)
-        assertEquals(6, untouchedDay2.reps)
+    }
+
+    @Test
+    fun updatePlanExercise_defaultOn_syncsExistingFollowEntries_acrossDaysAndPlans() = runBlocking {
+        val a = repo.addExercise("卧推", defaultWeightKg = 60.0, defaultSets = 4, defaultReps = 8)
+        val b = repo.addExercise("深蹲", defaultWeightKg = 100.0, defaultSets = 5, defaultReps = 5)
+        val planA = repo.addPlan("计划A", 3)
+        val planB = repo.addPlan("计划B", 2)
+        val aDay1 = repo.addExerciseToDay(planA, 1, a)
+        val aDay2 = repo.addExerciseToDay(planA, 2, a)
+        val aPlanB1 = repo.addExerciseToDay(planB, 1, a)
+        val bDay1 = repo.addExerciseToDay(planA, 1, b)
+        assertTrue(aDay1 > 0 && aDay2 > 0 && aPlanB1 > 0 && bDay1 > 0)
+
+        // 在第 1 天设默认值（开关开启）：同动作在第 2 天、另一个计划里之前已添加的安排都跟着变；别的动作不动
+        repo.updatePlanExercise(aDay1, weightKg = 70.0, sets = 5, reps = 10, applyToDefault = true)
+        val syncedEntries = listOf(
+            repo.setsFor(planA, 1).first().first { it.id == aDay1 },
+            repo.setsFor(planA, 2).first().single(),
+            repo.setsFor(planB, 1).first().single(),
+        )
+        for (entry in syncedEntries) {
+            assertEquals(70.0, entry.weightKg!!, 0.0)
+            assertEquals(5, entry.sets)
+            assertEquals(10, entry.reps)
+            assertTrue(entry.followDefault)
+        }
+        val untouchedB = repo.setsFor(planA, 1).first().first { it.id == bDay1 }
+        assertEquals(100.0, untouchedB.weightKg!!, 0.0)
+        assertEquals(5, untouchedB.sets)
+        assertEquals(5, untouchedB.reps)
+
+        // 第 2 天关闭开关改 65 / 4 / 8：只改第 2 天并标为「单独设置」，默认值和其他天都不变
+        repo.updatePlanExercise(aDay2, weightKg = 65.0, sets = 4, reps = 8, applyToDefault = false)
+        val detached = repo.setsFor(planA, 2).first().single()
+        assertEquals(65.0, detached.weightKg!!, 0.0)
+        assertEquals(4, detached.sets)
+        assertEquals(8, detached.reps)
+        assertFalse(detached.followDefault)
+        assertEquals(70.0, repo.exercises.first().first { it.id == a }.defaultWeightKg!!, 0.0)
+        assertEquals(70.0, repo.setsFor(planA, 1).first().first { it.id == aDay1 }.weightKg!!, 0.0)
+        assertEquals(70.0, repo.setsFor(planB, 1).first().single().weightKg!!, 0.0)
+
+        // 再把默认值改成 75 / 5 / 9：跟随默认值的第 1 天和计划B同步；单独设置的第 2 天保持 65 / 4 / 8 不动
+        repo.updatePlanExercise(aDay1, weightKg = 75.0, sets = 5, reps = 9, applyToDefault = true)
+        val d1After = repo.setsFor(planA, 1).first().first { it.id == aDay1 }
+        assertEquals(75.0, d1After.weightKg!!, 0.0)
+        assertEquals(5, d1After.sets)
+        assertEquals(9, d1After.reps)
+        val planBAfter = repo.setsFor(planB, 1).first().single()
+        assertEquals(75.0, planBAfter.weightKg!!, 0.0)
+        assertEquals(5, planBAfter.sets)
+        assertEquals(9, planBAfter.reps)
+        val detachedAfter = repo.setsFor(planA, 2).first().single()
+        assertEquals(65.0, detachedAfter.weightKg!!, 0.0)
+        assertEquals(4, detachedAfter.sets)
+        assertEquals(8, detachedAfter.reps)
+        assertFalse(detachedAfter.followDefault)
+        assertEquals(75.0, repo.exercises.first().first { it.id == a }.defaultWeightKg!!, 0.0)
+
+        // 在动作编辑页直接改默认值（80 / 6 / 8）：跟随默认值的已有安排一起同步，单独设置的第 2 天仍保持 65
+        repo.updateExercise(a, "卧推", null, defaultWeightKg = 80.0, defaultSets = 6, defaultReps = 8)
+        val d1AfterEdit = repo.setsFor(planA, 1).first().first { it.id == aDay1 }
+        assertEquals(80.0, d1AfterEdit.weightKg!!, 0.0)
+        assertEquals(6, d1AfterEdit.sets)
+        assertEquals(8, d1AfterEdit.reps)
+        val planBAfterEdit = repo.setsFor(planB, 1).first().single()
+        assertEquals(80.0, planBAfterEdit.weightKg!!, 0.0)
+        assertEquals(6, planBAfterEdit.sets)
+        assertEquals(8, planBAfterEdit.reps)
+        val detachedAfterEdit = repo.setsFor(planA, 2).first().single()
+        assertEquals(65.0, detachedAfterEdit.weightKg!!, 0.0)
+        assertEquals(4, detachedAfterEdit.sets)
+        assertEquals(8, detachedAfterEdit.reps)
+        assertEquals(100.0, repo.setsFor(planA, 1).first().first { it.id == bDay1 }.weightKg!!, 0.0)
+
+        // 单独设置过的第 2 天再打开开关保存（82.5 / 6 / 10）：重新跟随默认值，写回默认值并同步其他跟随默认值的天
+        repo.updatePlanExercise(aDay2, weightKg = 82.5, sets = 6, reps = 10, applyToDefault = true)
+        val reattached = repo.setsFor(planA, 2).first().single()
+        assertEquals(82.5, reattached.weightKg!!, 0.0)
+        assertEquals(6, reattached.sets)
+        assertEquals(10, reattached.reps)
+        assertTrue(reattached.followDefault)
+        assertEquals(82.5, repo.setsFor(planA, 1).first().first { it.id == aDay1 }.weightKg!!, 0.0)
+        assertEquals(82.5, repo.setsFor(planB, 1).first().single().weightKg!!, 0.0)
+        assertEquals(82.5, repo.exercises.first().first { it.id == a }.defaultWeightKg!!, 0.0)
+
+        // 新添加的第 3 天同样带入最新默认值并跟随
+        val aDay3 = repo.addExerciseToDay(planA, 3, a)
+        val day3 = repo.setsFor(planA, 3).first().single()
+        assertEquals(aDay3, day3.id)
+        assertEquals(82.5, day3.weightKg!!, 0.0)
+        assertEquals(6, day3.sets)
+        assertEquals(10, day3.reps)
+        assertTrue(day3.followDefault)
+    }
+
+    @Test
+    fun upgradeFromVersion1_addsFollowDefault_keepsDataAndSyncs() = runBlocking {
+        // 手工造一个 v1 结构的 fitness.db（没有 follow_default 列），模拟已经装过旧版 App 的用户
+        val legacyDb = context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null)
+        legacyDb.execSQL(
+            "CREATE TABLE exercises (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, " +
+                "name_key TEXT NOT NULL UNIQUE, note TEXT, image_file TEXT, default_weight_kg REAL, " +
+                "default_sets INTEGER, default_reps INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+        )
+        legacyDb.execSQL(
+            "CREATE TABLE plans (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, " +
+                "cycle_days INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"
+        )
+        legacyDb.execSQL(
+            "CREATE TABLE plan_exercises (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                "plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE, day_index INTEGER NOT NULL, " +
+                "exercise_id INTEGER NOT NULL REFERENCES exercises(id) ON DELETE CASCADE, weight_kg REAL, " +
+                "sets INTEGER, reps INTEGER, position INTEGER NOT NULL, created_at INTEGER NOT NULL, " +
+                "UNIQUE(plan_id, day_index, exercise_id))"
+        )
+        legacyDb.execSQL(
+            "INSERT INTO exercises (id, name, name_key, default_weight_kg, default_sets, default_reps, created_at, updated_at) " +
+                "VALUES (1, '卧推', '卧推', 60.0, 4, 8, 1000, 1000)"
+        )
+        legacyDb.execSQL(
+            "INSERT INTO plans (id, name, cycle_days, created_at, updated_at) VALUES (1, '三分化', 3, 1000, 1000)"
+        )
+        legacyDb.execSQL(
+            "INSERT INTO plan_exercises (id, plan_id, day_index, exercise_id, weight_kg, sets, reps, position, created_at) " +
+                "VALUES (1, 1, 1, 1, 60.0, 4, 8, 1, 1000)"
+        )
+        legacyDb.execSQL(
+            "INSERT INTO plan_exercises (id, plan_id, day_index, exercise_id, weight_kg, sets, reps, position, created_at) " +
+                "VALUES (2, 1, 2, 1, 60.0, 4, 8, 1, 1000)"
+        )
+        legacyDb.version = 1
+        legacyDb.close()
+
+        repo.close()
+        val migrated = FitnessRepository(context, clock = clock, dbName = dbName, imageDir = imageDir)
+        try {
+            val day1 = migrated.setsFor(1, 1).first().single()
+            val day2 = migrated.setsFor(1, 2).first().single()
+            // 升级后老条目默认全部跟随默认值，原数据不丢
+            assertTrue(day1.followDefault)
+            assertTrue(day2.followDefault)
+            assertEquals(60.0, day1.weightKg!!, 0.0)
+            assertEquals(4, day1.sets)
+            assertEquals(8, day1.reps)
+
+            // 升级后在旧数据上改默认值：之前已经添加的第 2 天也跟着更新
+            migrated.updatePlanExercise(day1.id, weightKg = 70.0, sets = 5, reps = 10, applyToDefault = true)
+            val syncedDay2 = migrated.setsFor(1, 2).first().single()
+            assertEquals(70.0, syncedDay2.weightKg!!, 0.0)
+            assertEquals(5, syncedDay2.sets)
+            assertEquals(10, syncedDay2.reps)
+            assertEquals(70.0, migrated.exercises.first().single().defaultWeightKg!!, 0.0)
+        } finally {
+            migrated.close()
+        }
     }
 
     @Test

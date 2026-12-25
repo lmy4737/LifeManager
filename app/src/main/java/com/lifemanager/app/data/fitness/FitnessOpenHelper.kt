@@ -14,6 +14,10 @@ import android.database.sqlite.SQLiteOpenHelper
  *
  * 外键开启 ON DELETE CASCADE：删除动作时数据库自动清掉它在所有计划里的条目；
  * 删除计划时自动清掉该计划的全部条目（图片文件由仓库在删除动作时同步清理）。
+ *
+ * 版本历史：
+ * - v1：初版三张表
+ * - v2：plan_exercises 增加 follow_default（是否跟随动作默认值，默认 1），老数据升级后默认全部跟随
  */
 class FitnessOpenHelper(
     context: Context,
@@ -65,6 +69,7 @@ class FitnessOpenHelper(
                 $COL_REPS INTEGER,
                 $COL_POSITION INTEGER NOT NULL,
                 $COL_CREATED_AT INTEGER NOT NULL,
+                $COL_FOLLOW_DEFAULT INTEGER NOT NULL DEFAULT 1,
                 UNIQUE($COL_PLAN_ID, $COL_DAY_INDEX, $COL_EXERCISE_ID)
             )
             """.trimIndent()
@@ -78,11 +83,16 @@ class FitnessOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // 第一版：暂无历史版本需要迁移
+        if (oldVersion < 2) {
+            // v1 → v2：老条目默认全部跟随动作默认值（用户升级后改默认值即可自动同步已添加的天）
+            db.execSQL(
+                "ALTER TABLE $TABLE_PLAN_EXERCISES ADD COLUMN $COL_FOLLOW_DEFAULT INTEGER NOT NULL DEFAULT 1"
+            )
+        }
     }
 
     companion object {
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
         const val TABLE_EXERCISES = "exercises"
         const val TABLE_PLANS = "plans"
         const val TABLE_PLAN_EXERCISES = "plan_exercises"
@@ -107,5 +117,6 @@ class FitnessOpenHelper(
         const val COL_SETS = "sets"
         const val COL_REPS = "reps"
         const val COL_POSITION = "position"
+        const val COL_FOLLOW_DEFAULT = "follow_default"
     }
 }
