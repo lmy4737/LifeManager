@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import com.lifemanager.app.data.docs.DOC_FALLBACK_NAME
@@ -331,32 +330,23 @@ private fun DocsListPage(
 
     val deletingDoc = docs.firstOrNull { it.id == deleteId }
     if (deletingDoc != null) {
-        AlertDialog(
-            onDismissRequest = { deleteId = "" },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(text = "删除文档", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Text(
-                    text = "确定删除「${deletingDoc.fileName}」吗？删除后无法恢复。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+        DocsGlassDialog(onDismissRequest = { deleteId = "" }) {
+            Text(text = "删除文档", style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = "确定删除「${deletingDoc.fileName}」吗？删除后无法恢复。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            DocsGlassDialogActions(
+                confirmText = "删除",
+                confirmEnabled = true,
+                onDismiss = { deleteId = "" },
+                onConfirm = {
                     deleteId = ""
                     scope.launch { repository.delete(deletingDoc.id) }
-                }) {
-                    Text("删除")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteId = "" }) {
-                    Text("取消")
-                }
-            },
-        )
+                },
+            )
+        }
     }
 }
 
@@ -414,7 +404,7 @@ private fun DocRow(
 }
 
 /**
- * 重命名用的文件名输入弹窗：
+ * 重命名用的文件名输入弹窗（液态玻璃，与今日待办弹窗同款）：
  * 自动补 .md；空名、路径字符、重名（不区分大小写）都会实时提示并禁用确认按钮。
  */
 @Composable
@@ -435,57 +425,48 @@ private fun DocNameDialog(
     val error = formatError ?: if (duplicate) "已存在同名文档" else null
     val canConfirm = trimmed.isNotEmpty() && error == null
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(text = title, style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Dimens.gapSm)) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    isError = error != null,
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                    label = { Text("文件名") },
-                    placeholder = { Text("例如：读书笔记", style = MaterialTheme.typography.bodyLarge) },
-                    colors = docsFieldColors(),
+    DocsGlassDialog(onDismissRequest = onDismiss) {
+        Text(text = title, style = MaterialTheme.typography.titleLarge)
+        Column(verticalArrangement = Arrangement.spacedBy(Dimens.gapSm)) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                isError = error != null,
+                textStyle = MaterialTheme.typography.bodyLarge,
+                label = { Text("文件名") },
+                placeholder = { Text("例如：读书笔记", style = MaterialTheme.typography.bodyLarge) },
+                colors = docsFieldColors(),
+            )
+            when {
+                error != null -> Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                 )
-                when {
-                    error != null -> Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    trimmed.isNotEmpty() -> Text(
-                        text = "将保存为：$normalized",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    else -> Text(
-                        text = "不用写 .md，会自动补上；不能包含 / \\ : * ? \" < > | 等符号。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                }
+                trimmed.isNotEmpty() -> Text(
+                    text = "将保存为：$normalized",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> Text(
+                    text = "不用写 .md，会自动补上；不能包含 / \\ : * ? \" < > | 等符号。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(normalized) }, enabled = canConfirm) {
-                Text(confirmText)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        },
-    )
+        }
+        DocsGlassDialogActions(
+            confirmText = confirmText,
+            confirmEnabled = canConfirm,
+            onDismiss = onDismiss,
+            onConfirm = { onConfirm(normalized) },
+        )
+    }
 }
 
-/** 文档模块输入框配色：全部取自 MaterialTheme.colorScheme */
+/** 文档模块输入框配色：颜色全部取自 MaterialTheme.colorScheme，容器透明以叠在液态玻璃上 */
 @Composable
 internal fun docsFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = MaterialTheme.colorScheme.onSurface,
@@ -500,6 +481,9 @@ internal fun docsFieldColors() = OutlinedTextFieldDefaults.colors(
     errorLabelColor = MaterialTheme.colorScheme.error,
     focusedPlaceholderColor = MaterialTheme.colorScheme.outline,
     unfocusedPlaceholderColor = MaterialTheme.colorScheme.outline,
+    focusedContainerColor = Color.Transparent,
+    unfocusedContainerColor = Color.Transparent,
+    disabledContainerColor = Color.Transparent,
 )
 
 /** 更新时间（epoch 毫秒）格式化为本地 yyyy-MM-dd HH:mm */

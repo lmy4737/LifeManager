@@ -8,11 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -181,32 +179,23 @@ internal fun DocsEditPage(
     }
 
     if (showDiscardDialog) {
-        AlertDialog(
-            onDismissRequest = { showDiscardDialog = false },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(text = "放弃修改？", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Text(
-                    text = "当前修改还没有保存，离开后这些修改会丢失。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
+        DocsGlassDialog(onDismissRequest = { showDiscardDialog = false }) {
+            Text(text = "放弃修改？", style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = "当前修改还没有保存，离开后这些修改会丢失。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            DocsGlassDialogActions(
+                confirmText = "放弃修改",
+                confirmEnabled = true,
+                onDismiss = { showDiscardDialog = false },
+                onConfirm = {
                     showDiscardDialog = false
                     onBack()
-                }) {
-                    Text("放弃修改")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDiscardDialog = false }) {
-                    Text("继续编辑")
-                }
-            },
-        )
+                },
+            )
+        }
     }
 }
 
