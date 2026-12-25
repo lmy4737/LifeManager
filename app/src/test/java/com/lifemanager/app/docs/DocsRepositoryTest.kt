@@ -2,7 +2,9 @@ package com.lifemanager.app.docs
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.lifemanager.app.data.docs.DOC_ONLY_MD_ERROR
 import com.lifemanager.app.data.docs.DocsRepository
+import com.lifemanager.app.data.docs.isMdFileName
 import com.lifemanager.app.data.docs.normalizeDocName
 import com.lifemanager.app.data.docs.sanitizeImportedDocName
 import com.lifemanager.app.data.docs.validateDocName
@@ -27,7 +29,7 @@ import java.util.UUID
 
 /**
  * 文档仓库（docs.db + filesDir/docs 下的 .md 文件）测试：
- * 导入保存 / 读取 / 保存修改重新排序 / 重命名 / 删除 /
+ * 导入保存（只接受 .md，其他格式拒绝）/ 读取 / 保存修改重新排序 / 重命名 / 删除 /
  * 文件名与正文搜索（不区分大小写）/ 重名自动加后缀 / 重开仓库数据仍在。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -59,8 +61,8 @@ class DocsRepositoryTest {
     // ---------- 导入 ----------
 
     @Test
-    fun importDoc_savesUtf8ContentAndAppendsMd() = runBlocking {
-        val meta = repo.importDoc("读书笔记", "\uFEFF# 标题\n\n正文第一段")
+    fun importDoc_savesUtf8ContentAndStripsBom() = runBlocking {
+        val meta = repo.importDoc("读书笔记.md", "\uFEFF# 标题\n\n正文第一段")
 
         assertEquals("读书笔记.md", meta.fileName)
         assertEquals("读书笔记.md", meta.id)
@@ -81,7 +83,7 @@ class DocsRepositoryTest {
     fun importDoc_duplicateNames_getNumericSuffixWithoutOverwriting() = runBlocking {
         val first = repo.importDoc("笔记.md", "第一篇")
         val second = repo.importDoc("笔记.md", "第二篇")
-        val third = repo.importDoc("笔记", "第三篇")
+        val third = repo.importDoc("笔记.md", "第三篇")
 
         assertEquals("笔记.md", first.fileName)
         assertEquals("笔记-1.md", second.fileName)
@@ -105,20 +107,44 @@ class DocsRepositoryTest {
     }
 
     @Test
-    fun importDoc_missingOrIllegalName_fallsBackOrSanitizes() = runBlocking {
+    fun importDoc_rejectsNonMarkdownFiles_andAcceptsCaseInsensitiveSuffix() = runBlocking {
+        val rejected = listOf(
+            "notes.txt",
+            "report.pdf",
+            "photo.png",
+            "readme",
+            "",
+            "   ",
+            ".md",
+            " .md ",
+            ".hidden.md",
+        )
+        for (name in rejected) {
+            assertEquals(DOC_ONLY_MD_ERROR, expectIllegalArgument { repo.importDoc(name, "内容") })
+        }
+        // 被拒绝的文件不落盘、不写元数据
+        assertTrue(repo.docs.first().isEmpty())
+        assertTrue(docsDir.listFiles().orEmpty().isEmpty())
+
+        // 后缀不区分大小写：.MD 也接受，落盘统一成 .md
+        val meta = repo.importDoc("README.MD", "大写后缀")
+        assertEquals("README.md", meta.fileName)
+        assertEquals("大写后缀", repo.read(meta.id))
+        assertEquals(listOf("README.md"), repo.docs.first().map { it.fileName })
+    }
+
+    @Test
+    fun importDoc_illegalNames_areSanitized() = runBlocking {
         assertEquals("未命名.md", sanitizeImportedDocName(null))
         assertEquals("未命名.md", sanitizeImportedDocName("   "))
         assertEquals("a_b_c.md", sanitizeImportedDocName("a/b:c"))
 
-        val unnamed = repo.importDoc("", "内容")
-        val unnamedAgain = repo.importDoc("   ", "另一份")
-        assertEquals("未命名.md", unnamed.fileName)
-        assertEquals("未命名-1.md", unnamedAgain.fileName)
-
-        val messy = repo.importDoc("../逃逸\\文件", "x")
-        assertEquals("_逃逸_文件.md", messy.fileName)
+        val messy = repo.importDoc("子目录/逃逸\\文件.md", "x")
+        assertEquals("子目录_逃逸_文件.md", messy.fileName)
         // 文件仍然落在 docs 目录内部，没有写到目录外
         assertEquals(docsDir.canonicalPath, File(docsDir, messy.fileName).parentFile?.canonicalPath)
+        // 以点开头的路径穿越名（..）直接按非法 md 文件名拒绝
+        assertEquals(DOC_ONLY_MD_ERROR, expectIllegalArgument { repo.importDoc("../逃逸.md", "x") })
     }
 
     // ---------- 文件名规则 ----------
@@ -136,6 +162,15 @@ class DocsRepositoryTest {
         assertTrue(validateDocName("a/b") != null)
         assertTrue(validateDocName("a|b") != null)
         assertTrue(validateDocName("长".repeat(81)) != null)
+
+        // 导入只认 .md 文件（不区分大小写）
+        assertTrue(isMdFileName("笔记.md"))
+        assertTrue(isMdFileName(" NOTE.MD "))
+        assertFalse(isMdFileName("笔记.txt"))
+        assertFalse(isMdFileName("笔记"))
+        assertFalse(isMdFileName(""))
+        assertFalse(isMdFileName(null))
+        assertFalse(isMdFileName(".md"))
     }
 
     // ---------- 读取 / 保存 ----------
@@ -152,9 +187,9 @@ class DocsRepositoryTest {
 
     @Test
     fun save_writesBackContent_updatesUpdatedAt_andReordersByRecent() = runBlocking {
-        val a = repo.importDoc("A", "")
+        val a = repo.importDoc("A.md", "")
         clock.advanceMillis(1_000)
-        val b = repo.importDoc("B", "")
+        val b = repo.importDoc("B.md", "")
 
         // B 更新，排在最前
         assertEquals(listOf("B.md", "A.md"), repo.docs.first().map { it.fileName })
@@ -182,7 +217,7 @@ class DocsRepositoryTest {
 
     @Test
     fun rename_renamesFile_keepsContentAndValidation() = runBlocking {
-        val doc = repo.importDoc("旧名字", "正文内容")
+        val doc = repo.importDoc("旧名字.md", "正文内容")
         clock.advanceMillis(5_000)
         val before = repo.docs.first().single()
 
@@ -200,7 +235,7 @@ class DocsRepositoryTest {
         assertEquals(listOf("新名字.md"), repo.docs.first().map { it.fileName })
 
         // 重命名自动补 .md；非法字符、重名（不区分大小写）都拒绝
-        val other = repo.importDoc("别的", "")
+        val other = repo.importDoc("别的.md", "")
         assertTrue(expectIllegalArgument { repo.rename(renamed.id, "a/b") }.contains("/"))
         assertEquals("文件名不能为空", expectIllegalArgument { repo.rename(renamed.id, "  ") })
         assertEquals("已存在同名文档", expectIllegalArgument { repo.rename(renamed.id, other.title) })
@@ -218,8 +253,8 @@ class DocsRepositoryTest {
 
     @Test
     fun delete_removesDocAndFile() = runBlocking {
-        val keep = repo.importDoc("保留", "")
-        val remove = repo.importDoc("删掉", "要删的正文")
+        val keep = repo.importDoc("保留.md", "")
+        val remove = repo.importDoc("删掉.md", "要删的正文")
         assertTrue(File(docsDir, "删掉.md").exists())
 
         repo.delete(remove.id)
@@ -264,7 +299,7 @@ class DocsRepositoryTest {
 
     @Test
     fun search_reflectsSavedEdits() = runBlocking {
-        val doc = repo.importDoc("随记", "")
+        val doc = repo.importDoc("随记.md", "")
         assertTrue(repo.search("新加的词").isEmpty())
 
         repo.save(doc.id, "这里新加的词——搜索应该能命中")
@@ -281,7 +316,7 @@ class DocsRepositoryTest {
     fun reopeningRepository_keepsDocsContentAndSearch() = runBlocking {
         val imported = repo.importDoc("导入的.md", "# 一直保存\n\nreopen me")
         clock.advanceMillis(1_000)
-        val second = repo.importDoc("第二篇", "")
+        val second = repo.importDoc("第二篇.md", "")
         repo.save(second.id, "保存后的内容 unique-token")
         repo.close()
 

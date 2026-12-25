@@ -6,6 +6,9 @@ const val DOC_EXT = ".md"
 /** 导入时拿不到文件名用的兜底名称 */
 const val DOC_FALLBACK_NAME = "未命名.md"
 
+/** 导入非 .md 文件时统一给用户的提示 */
+const val DOC_ONLY_MD_ERROR = "只能导入 .md 文件"
+
 /** 文件名主体（不含 .md）最大长度 */
 const val DOC_MAX_BASE_LENGTH = 80
 
@@ -47,7 +50,19 @@ fun validateDocName(raw: String): String? {
 }
 
 /**
- * 导入时整理系统给出的文件显示名：
+ * 判断一个文件名是不是 Markdown 文档：必须以 .md 结尾（不区分大小写），
+ * 去掉 .md 后主体不能为空、不能以点开头。
+ * 例："笔记.md" / "NOTE.MD" → true；"笔记.txt" / "笔记" / ".md" → false。
+ */
+fun isMdFileName(raw: String?): Boolean {
+    val trimmed = raw?.trim().orEmpty()
+    if (!trimmed.endsWith(DOC_EXT, ignoreCase = true)) return false
+    val base = docBaseName(trimmed)
+    return base.isNotEmpty() && !base.startsWith(".")
+}
+
+/**
+ * 导入时整理系统给出的 .md 文件显示名（调用前应先用 [isMdFileName] 确认是 .md 文件）：
  * 取不到或为空 → 「未命名.md」；非法路径字符替换为下划线；没有 .md 后缀时自动补上。
  * 最终重名由仓库自动追加 -1 / -2 处理。
  */

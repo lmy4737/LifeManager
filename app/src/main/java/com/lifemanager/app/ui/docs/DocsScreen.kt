@@ -42,8 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import com.lifemanager.app.data.docs.DOC_FALLBACK_NAME
+import com.lifemanager.app.data.docs.DOC_ONLY_MD_ERROR
 import com.lifemanager.app.data.docs.DocMeta
 import com.lifemanager.app.data.docs.DocsRepository
+import com.lifemanager.app.data.docs.isMdFileName
 import com.lifemanager.app.data.docs.normalizeDocName
 import com.lifemanager.app.data.docs.validateDocName
 import com.lifemanager.app.ui.components.AppButton
@@ -179,25 +181,41 @@ private fun DocsListPage(
     var renameId by rememberSaveable { mutableStateOf("") }
     var deleteId by rememberSaveable { mutableStateOf("") }
 
-    // 系统文件选择器导入 .md：不申请任何存储权限，只读取用户选中的那一个文件
+    // 系统文件选择器导入：不申请任何存储权限，只读取用户选中的那一个文件。
+    // 选择器仍用 "*/*"：.md 没有统一 MIME（常被识别成 text/plain 或 application/octet-stream），
+    // 按 MIME 过滤会让很多手机选不到 .md；改为选完后严格校验，只放行 .md 文件，其他格式直接拒绝。
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             scope.launch {
                 val result = runCatching {
-                    val text = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)
+                    val selected = withContext(Dispatchers.IO) {
+                        val resolver = context.contentResolver
+                        val displayName = queryDisplayName(resolver, uri)
+                        // 只认 .md：有文件名就看后缀（不区分大小写）；读不到文件名时仅在 MIME 明确是 Markdown 时兜底
+                        val mdName = when {
+                            displayName != null -> displayName.takeIf { isMdFileName(it) }
+                            isMarkdownMime(resolver.getType(uri)) -> DOC_FALLBACK_NAME
+                            else -> null
+                        } ?: throw IllegalArgumentException(DOC_ONLY_MD_ERROR)
+                        val text = resolver.openInputStream(uri)
                             ?.bufferedReader(Charsets.UTF_8)
                             ?.use { it.readText() }
                             ?: error("无法读取所选文件")
+                        mdName to text
                     }
-                    val displayName = queryDisplayName(context.contentResolver, uri) ?: DOC_FALLBACK_NAME
-                    repository.importDoc(displayName, text)
+                    repository.importDoc(selected.first, selected.second)
                 }
                 val message = result.fold(
                     onSuccess = { "已导入「${it.fileName}」" },
-                    onFailure = { "导入失败，请重试" },
+                    onFailure = { failure ->
+                        if (failure is IllegalArgumentException) {
+                            failure.message ?: "导入失败，请重试"
+                        } else {
+                            "导入失败，请重试"
+                        }
+                    },
                 )
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
@@ -208,7 +226,7 @@ private fun DocsListPage(
         PageContainer(modifier = Modifier.padding(inner)) {
             PageHeader(
                 title = "文档",
-                subtitle = "本地 Markdown 仓库：把手机里的 .md 导进来，随时阅读和编辑。",
+                subtitle = "本地 Markdown 仓库：只支持导入 .md 文件，随时阅读和编辑。",
             )
 
             OutlinedTextField(
@@ -254,7 +272,7 @@ private fun DocsListPage(
                 docs.isEmpty() -> EmptyState(
                     icon = Icons.AutoMirrored.Filled.List,
                     title = "还没有文档",
-                    hint = "点上面的「导入 .md」从手机里选一个 Markdown 文件。",
+                    hint = "点上面的「导入 .md」从手机里选一个 .md 文件（其他格式不支持导入）。",
                 )
                 computing -> Unit
                 visibleDocs.isEmpty() -> EmptyState(
@@ -283,7 +301,7 @@ private fun DocsListPage(
                             }
                         }
                     }
-                    Footnote("列表按最近更新时间倒序。导入遇到重名会自动改名：名字-1.md、名字-2.md……不会覆盖已有文档。")
+                    Footnote("列表按最近更新时间倒序。只支持导入 .md 文件，其他格式会被拒绝；导入遇到重名会自动改名：名字-1.md、名字-2.md……不会覆盖已有文档。")
                 }
             }
         }
@@ -497,3 +515,9 @@ private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String? =
             if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
         }
     }.getOrNull()?.takeIf { it.isNotBlank() }
+
+/** 读不到文件名时的兜底判断：只有 MIME 明确是 Markdown 才放行（忽略 ; charset=... 之类的参数） */
+private fun isMarkdownMime(mime: String?): Boolean {
+    val normalized = mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) ?: return false
+    return normalized == "text/markdown" || normalized == "text/x-markdown"
+}

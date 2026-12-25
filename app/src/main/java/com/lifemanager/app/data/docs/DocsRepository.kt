@@ -24,7 +24,7 @@ import java.util.Locale
  * 对外能力：
  * - [docs]：所有文档元数据，按最近更新时间倒序，任何写操作成功后自动重新发射
  * - [read] / [save]：读正文 / 写回正文并刷新更新时间
- * - [importDoc]：导入外部 .md（重名自动追加 -1 / -2 …，不覆盖已有文档）
+ * - [importDoc]：导入外部 .md（只接受 .md 文件，其他格式拒绝；重名自动追加 -1 / -2 …，不覆盖已有文档）
  * - [rename] / [delete]：重命名（同步改正文文件名，自动补 .md、禁止空名 / 非法字符 / 重名）/ 物理删除
  * - [search]：按「文件名 + 正文内容」匹配，不区分大小写
  *
@@ -57,12 +57,15 @@ class DocsRepository(
         .flowOn(ioDispatcher)
 
     /**
-     * 导入一篇外部文档：
-     * 文件名先按 [sanitizeImportedDocName] 整理（取不到 → 未命名.md、自动补 .md、非法字符替换为下划线），
+     * 导入一篇外部文档：只接受 .md 文件（文件名以 .md 结尾，不区分大小写）；
+     * 其他格式（.txt、.pdf、无后缀等）一律抛出 [IllegalArgumentException]（message 为「只能导入 .md 文件」），
+     * 不会写文件也不会写元数据。
+     * 文件名先按 [sanitizeImportedDocName] 整理（非法字符替换为下划线），
      * 若与现有文档重名（不区分大小写）则自动追加 -1、-2……，不会覆盖已有文档。
      * 正文开头的 UTF-8 BOM 会被去掉。返回实际落盘后的元数据。
      */
     suspend fun importDoc(fileName: String, content: String): DocMeta = write { db ->
+        require(isMdFileName(fileName)) { DOC_ONLY_MD_ERROR }
         val now = clock.millis()
         val wanted = sanitizeImportedDocName(fileName)
         val finalName = uniqueName(db, wanted)
