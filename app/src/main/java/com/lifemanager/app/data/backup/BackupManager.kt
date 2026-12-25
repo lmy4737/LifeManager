@@ -12,6 +12,14 @@ import com.lifemanager.app.data.fitness.FitnessSnapshot
 import com.lifemanager.app.data.fitness.Plan
 import com.lifemanager.app.data.fitness.PlanExercise
 import com.lifemanager.app.data.fitness.exerciseNameKey
+import com.lifemanager.app.data.log.EndReason
+import com.lifemanager.app.data.log.LogRecord
+import com.lifemanager.app.data.log.LogRepository
+import com.lifemanager.app.data.log.LogSession
+import com.lifemanager.app.data.log.LogSnapshot
+import com.lifemanager.app.data.log.LogStage
+import com.lifemanager.app.data.log.StimulusLevel
+import com.lifemanager.app.data.log.validateLogRecord
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.data.today.TodayRepository
 import com.lifemanager.app.data.today.TodoTask
@@ -23,30 +31,34 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * 全局备份导出 / 导入（schemaVersion = 2）：
+ * 全局备份导出 / 导入（schemaVersion = 3）：
  * 一个 JSON 文件包含全部本地数据——设置、今日待办、文档仓库（正文 + 元数据）、
- * 健身（动作、图片字节 base64、计划、各天安排）。
+ * 健身（动作、图片字节 base64、计划、各天安排）、私密记录（每次的时长/刺激强度/是否射精 + 各阶段下数）。
  *
  * 导入语义 = 整机覆盖：先完整解析并校验备份文件（任何一处不合法都直接失败、不改动本机任何数据），
  * 校验通过后把设置与各模块数据都替换成备份里的内容，换机后数据与导出时一模一样。
- * 兼容旧版 v1 备份（只有 settings，没有 modules）：只恢复设置，不碰本机模块数据。
+ * 兼容旧版备份：
+ * - v1（只有 settings，没有 modules）：只恢复设置，不碰本机模块数据；
+ * - v2（今日待办 + 文档 + 健身，没有 log）：恢复这三块与设置，不碰本机私密记录。
  */
 class BackupManager(
     private val settings: SettingsRepository,
     private val today: TodayRepository,
     private val docs: DocsRepository,
     private val fitness: FitnessRepository,
+    private val log: LogRepository,
 ) {
 
-    /** App 内使用：设置用独立实例，三个模块复用进程内共享仓库 */
+    /** App 内使用：设置用独立实例，四个模块复用进程内共享仓库 */
     constructor(context: Context) : this(
         SettingsRepository(context),
         TodayRepository.shared(context),
         DocsRepository.shared(context),
         FitnessRepository.shared(context),
+        LogRepository.shared(context),
     )
 
-    /** 导出完整备份 JSON（schemaVersion = 2） */
+    /** 导出完整备份 JSON（schemaVersion = 3） */
     suspend fun buildBackupJson(): String {
         val root = JSONObject()
         root.put("app", SettingsRepository.APP_TAG)
@@ -58,6 +70,7 @@ class BackupManager(
         modules.put("today", todayToJson(today.exportAll()))
         modules.put("docs", docsToJson(docs.exportAll()))
         modules.put("fitness", fitnessToJson(fitness.exportSnapshot()))
+        modules.put("log", logToJson(log.exportSnapshot()))
         root.put("modules", modules)
         return root.toString(2)
     }
@@ -77,6 +90,7 @@ class BackupManager(
             parsed.todayTasks?.let { today.replaceAll(it) }
             parsed.docs?.let { docs.replaceAll(it) }
             parsed.fitness?.let { fitness.restoreSnapshot(it) }
+            parsed.log?.let { log.restoreSnapshot(it) }
             true
         } catch (e: Exception) {
             false
@@ -168,6 +182,36 @@ class BackupManager(
         }
     }
 
+    private fun logToJson(snapshot: LogSnapshot): JSONObject {
+        val records = JSONArray()
+        snapshot.records.forEach { record ->
+            val session = record.session
+            val stages = JSONArray()
+            record.stages.forEach { stage ->
+                stages.put(JSONObject().apply {
+                    put("id", stage.id)
+                    put("stageIndex", stage.stageIndex)
+                    put("endSec", stage.endSec)
+                    put("strokes", stage.strokes)
+                })
+            }
+            records.put(JSONObject().apply {
+                put("id", session.id)
+                put("startedAt", session.startedAt)
+                put("endedAt", session.endedAt)
+                put("durationSec", session.durationSec)
+                put("stimulationLevel", session.stimulationLevel.name)
+                put("ejaculated", session.ejaculated)
+                put("endReason", session.endReason.name)
+                put("stageCount", session.stageCount)
+                put("totalStrokes", session.totalStrokes)
+                put("createdAt", session.createdAt)
+                put("stages", stages)
+            })
+        }
+        return JSONObject().put("records", records)
+    }
+
     // ===== 解析与校验（只读，不改本机数据） =====
 
     private class ParsedBackup(
@@ -175,23 +219,77 @@ class BackupManager(
         val todayTasks: List<TodoTask>?,
         val docs: List<DocSnapshot>?,
         val fitness: FitnessSnapshot?,
+        val log: LogSnapshot?,
     )
 
     private fun parse(json: String): ParsedBackup {
         val root = JSONObject(json)
         require(root.optString("app") == SettingsRepository.APP_TAG) { "不是人生管理器的备份" }
         val version = root.optInt("schemaVersion", 0)
-        require(version == 1 || version == SCHEMA_VERSION) { "不支持的备份版本" }
+        require(version in 1..SCHEMA_VERSION) { "不支持的备份版本" }
         val settings = root.optJSONObject("settings") ?: throw IllegalArgumentException("缺少 settings")
         if (version == 1) {
-            return ParsedBackup(settings, todayTasks = null, docs = null, fitness = null)
+            return ParsedBackup(settings, todayTasks = null, docs = null, fitness = null, log = null)
         }
         val modules = root.optJSONObject("modules") ?: throw IllegalArgumentException("缺少 modules")
         val todayTasks = parseToday(modules.getJSONObject("today"))
         val docs = parseDocs(modules.getJSONObject("docs"))
         val fitness = parseFitness(modules.getJSONObject("fitness"))
-        return ParsedBackup(settings, todayTasks, docs, fitness)
+        val log = if (version >= 3) parseLog(modules.getJSONObject("log")) else null
+        return ParsedBackup(settings, todayTasks, docs, fitness, log)
     }
+
+    /** 解析私密记录：完整校验 id 唯一性、刺激强度 / 结束方式枚举、每条记录与阶段明细的一致性（不改本机） */
+    private fun parseLog(obj: JSONObject): LogSnapshot {
+        val recordsArray = obj.getJSONArray("records")
+        val records = ArrayList<LogRecord>(recordsArray.length())
+        val sessionIds = HashSet<Long>()
+        val stageIds = HashSet<Long>()
+        for (i in 0 until recordsArray.length()) {
+            val item = recordsArray.getJSONObject(i)
+            val id = item.getLong("id")
+            require(id > 0L && sessionIds.add(id)) { "私密记录 id 非法或重复" }
+            val level = enumValueOrThrow<StimulusLevel>(item.getString("stimulationLevel"))
+            val endReason = enumValueOrThrow<EndReason>(item.getString("endReason"))
+            val stagesArray = item.getJSONArray("stages")
+            val stages = ArrayList<LogStage>(stagesArray.length())
+            for (j in 0 until stagesArray.length()) {
+                val stageItem = stagesArray.getJSONObject(j)
+                val stageId = stageItem.getLong("id")
+                require(stageId > 0L && stageIds.add(stageId)) { "私密记录阶段 id 非法或重复" }
+                stages += LogStage(
+                    id = stageId,
+                    sessionId = id,
+                    stageIndex = stageItem.getInt("stageIndex"),
+                    endSec = stageItem.getInt("endSec"),
+                    strokes = stageItem.getInt("strokes"),
+                )
+            }
+            val session = LogSession(
+                id = id,
+                startedAt = item.getLong("startedAt"),
+                endedAt = item.getLong("endedAt"),
+                durationSec = item.getInt("durationSec"),
+                stimulationLevel = level,
+                ejaculated = item.getBoolean("ejaculated"),
+                endReason = endReason,
+                stageCount = item.getInt("stageCount"),
+                totalStrokes = item.getInt("totalStrokes"),
+                createdAt = item.getLong("createdAt"),
+            )
+            val record = LogRecord(session = session, stages = stages.sortedBy { it.stageIndex })
+            validateLogRecord(record)
+            records += record
+        }
+        return LogSnapshot(records = records)
+    }
+
+    private inline fun <reified T : Enum<T>> enumValueOrThrow(raw: String): T =
+        try {
+            enumValueOf<T>(raw)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("非法的枚举值：$raw")
+        }
 
     private fun parseToday(obj: JSONObject): List<TodoTask> {
         val array = obj.getJSONArray("tasks")
@@ -385,6 +483,6 @@ class BackupManager(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
     }
 }

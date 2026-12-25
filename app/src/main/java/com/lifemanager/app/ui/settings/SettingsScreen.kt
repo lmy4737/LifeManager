@@ -222,7 +222,7 @@ fun SettingsScreen(
                     onClick = onOpenTutorial,
                 )
             }
-            Footnote("备份是一个 .json 文件，包含设置、今日待办、文档、健身记录（含动作图片）：换手机、重装 App 后导入即可原样恢复。导入会覆盖本机现有数据；不会操作就点上面的教程。")
+            Footnote("备份是一个 .json 文件，包含设置、今日待办、文档、健身记录（含动作图片）、私密记录（含各阶段下数）：换手机、重装 App 后导入即可原样恢复。导入会覆盖本机现有数据；不会操作就点上面的教程。")
 
             // 6. 关于
             SectionCard(title = "关于") {
@@ -258,7 +258,7 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = "导入会用备份里的内容覆盖本机当前全部数据：设置、今日待办、文档、健身记录（含动作图片），本机原来的数据会被清掉且无法撤销。确定要导入吗？",
+                text = "导入会用备份里的内容覆盖本机当前全部数据：设置、今日待办、文档、健身记录（含动作图片）、私密记录（含各阶段下数），本机原来的数据会被清掉且无法撤销。确定要导入吗？",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
