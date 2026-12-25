@@ -33,4 +33,8 @@ object Dimens {
     val buttonHeight = 48.dp
     val iconSize = 24.dp
     val emptyIconSize = 48.dp
+
+    /** 图片：动作卡片缩略图 / 编辑页大图预览（fitness 模块用） */
+    val thumbSize = 56.dp
+    val imagePreviewHeight = 180.dp
 }
