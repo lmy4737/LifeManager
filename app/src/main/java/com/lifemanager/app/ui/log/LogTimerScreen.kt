@@ -16,7 +16,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -111,8 +114,9 @@ internal fun LogTimerPage(
     var timerState by rememberSaveable(stateSaver = LogTimerStateSaver) {
         mutableStateOf(LogTimerState().start(SystemClock.elapsedRealtime(), System.currentTimeMillis()))
     }
-    // 只用于驱动显示刷新：每次读取的是 elapsedRealtime 快照
-    var tickNow by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    // 只用于驱动显示刷新：每次读取的是 elapsedRealtime 快照。
+    // 用 MutableLongState 避免每秒装箱；只传给小组件读取，父级页面不读它，因此每秒只重组计时读数卡片而不是整页。
+    val tickNow = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var showExitDialog by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -129,7 +133,7 @@ internal fun LogTimerPage(
         if (timerState.phase != LogTimerPhase.RUNNING) return@LaunchedEffect
         while (true) {
             val now = SystemClock.elapsedRealtime()
-            tickNow = now
+            tickNow.longValue = now
             val ticked = timerState.tick(now)
             if (ticked !== timerState) timerState = ticked
             if (ticked.phase != LogTimerPhase.RUNNING) break
@@ -144,7 +148,7 @@ internal fun LogTimerPage(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 val now = SystemClock.elapsedRealtime()
-                tickNow = now
+                tickNow.longValue = now
                 val ticked = timerState.tick(now)
                 if (ticked !== timerState) timerState = ticked
             }
@@ -156,7 +160,7 @@ internal fun LogTimerPage(
     // 计时中按左上角返回箭头 / 系统返回键：不直接退出，先暂停并弹「本次正在进行中」
     fun interceptBack() {
         val now = SystemClock.elapsedRealtime()
-        tickNow = now
+        tickNow.longValue = now
         val paused = timerState.pause(now)
         timerState = paused
         // 如果按下返回时刚好满 20 分钟：pause() 会直接切到 FORCED_END，强制结束表单直接出现
@@ -197,13 +201,6 @@ internal fun LogTimerPage(
         }
     }
 
-    val elapsedMillis = timerState.elapsedMillisAt(tickNow)
-    val elapsedSeconds = (elapsedMillis / 1000L).toInt()
-    val stage = timerState.currentStage
-    val stageElapsedSeconds = (elapsedSeconds - timerState.lastRecordedEndSec).coerceAtLeast(0)
-    // 当前阶段至少已满 1 个整秒（结束秒数必须晚于上一阶段结束秒数），才允许切阶段 / 结束
-    val canFinishStage = elapsedSeconds > timerState.lastRecordedEndSec
-
     SubPageScaffold(
         title = "计时",
         onBack = { interceptBack() },
@@ -214,66 +211,32 @@ internal fun LogTimerPage(
                 title = "计时",
                 subtitle = "最长 20 分钟；随时点「继续」进入下一阶段并记录本阶段下数，填写数据时计时暂停。",
             )
-            SectionCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = Dimens.gapXl),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(Dimens.gapSm),
-                ) {
-                    Text(
-                        text = formatTimerText(elapsedSeconds),
-                        style = MaterialTheme.typography.displayLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = "第 $stage 阶段",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "本阶段 ${formatTimerText(stageElapsedSeconds)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                }
-            }
+            // 每秒刷新的读数只在 LogTimerStatusCard 内读取 tickNow，父级页面不读取，
+            // 因此计时跳动时只重组这一张读数卡片，不重组整个计时页。
+            LogTimerStatusCard(timerState = timerState, tickNow = tickNow)
             if (timerState.phase == LogTimerPhase.RUNNING) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
-                ) {
-                    AppButton(
-                        text = "结束本次",
-                        onClick = {
-                            val now = SystemClock.elapsedRealtime()
-                            tickNow = now
-                            val next = timerState.openEndForm(now)
-                            timerState = next
-                            if (next.phase == LogTimerPhase.RUNNING) {
-                                Toast.makeText(context, "当前阶段还没满 1 秒", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        enabled = canFinishStage,
-                        modifier = Modifier.weight(1f),
-                    )
-                    AppButton(
-                        text = "继续",
-                        onClick = {
-                            val now = SystemClock.elapsedRealtime()
-                            tickNow = now
-                            val next = timerState.requestNextStage(now)
-                            timerState = next
-                            if (next.phase == LogTimerPhase.RUNNING) {
-                                Toast.makeText(context, "当前阶段还没满 1 秒", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        enabled = canFinishStage && timerState.canContinueToNextStage,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                LogTimerActionButtons(
+                    timerState = timerState,
+                    tickNow = tickNow,
+                    onEnd = {
+                        val now = SystemClock.elapsedRealtime()
+                        tickNow.longValue = now
+                        val next = timerState.openEndForm(now)
+                        timerState = next
+                        if (next.phase == LogTimerPhase.RUNNING) {
+                            Toast.makeText(context, "当前阶段还没满 1 秒", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onNextStage = {
+                        val now = SystemClock.elapsedRealtime()
+                        tickNow.longValue = now
+                        val next = timerState.requestNextStage(now)
+                        timerState = next
+                        if (next.phase == LogTimerPhase.RUNNING) {
+                            Toast.makeText(context, "当前阶段还没满 1 秒", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
             }
             Footnote("阶段长短由你自己决定：想结束当前阶段时点「继续」，填写这一阶段的下数后立刻开始下一阶段；点「结束本次」可随时结束（按返回会弹窗确认是否结束本次）；满 20 分钟自动强制结束。弹窗打开和填写数据期间计时暂停，不计入时长。")
         }
@@ -281,24 +244,25 @@ internal fun LogTimerPage(
 
     when {
         showExitDialog && timerState.phase == LogTimerPhase.PAUSED -> ExitConfirmDialog(
-            canEnd = canFinishStage,
+            // 弹窗打开时计时已暂停，activeMillis 固定，直接按暂停时刻判断本阶段是否已满 1 秒
+            canEnd = (timerState.activeMillis / 1000L).toInt() > timerState.lastRecordedEndSec,
             onContinue = {
                 showExitDialog = false
                 val now = SystemClock.elapsedRealtime()
-                tickNow = now
+                tickNow.longValue = now
                 timerState = timerState.resume(now)
             },
             onEnd = {
                 showExitDialog = false
                 val now = SystemClock.elapsedRealtime()
-                tickNow = now
+                tickNow.longValue = now
                 timerState = timerState.openEndForm(now)
             },
             onDismissRequest = {
                 // 点弹窗外 / 系统返回等同于继续计时，不误结束本次
                 showExitDialog = false
                 val now = SystemClock.elapsedRealtime()
-                tickNow = now
+                tickNow.longValue = now
                 timerState = timerState.resume(now)
             },
         )
@@ -308,12 +272,12 @@ internal fun LogTimerPage(
             endSec = (timerState.activeMillis / 1000L).toInt(),
             onBack = {
                 val now = SystemClock.elapsedRealtime()
-                tickNow = now
+                tickNow.longValue = now
                 timerState = timerState.backFromStrokeInput(now)
             },
             onConfirm = { strokes ->
                 val now = SystemClock.elapsedRealtime()
-                tickNow = now
+                tickNow.longValue = now
                 timerState = timerState.submitStrokes(strokes, now)
             },
         )
@@ -328,7 +292,7 @@ internal fun LogTimerPage(
                 onBack = {
                     if (!saving) {
                         val now = SystemClock.elapsedRealtime()
-                        tickNow = now
+                        tickNow.longValue = now
                         timerState = timerState.backFromEndForm(now)
                     }
                 },
@@ -336,7 +300,7 @@ internal fun LogTimerPage(
                     // 20 分钟强制结束不可关闭，必须填完保存；主动点「结束」进来的可返回继续计时
                     if (!saving && !forced) {
                         val now = SystemClock.elapsedRealtime()
-                        tickNow = now
+                        tickNow.longValue = now
                         timerState = timerState.backFromEndForm(now)
                     }
                 },
@@ -347,6 +311,75 @@ internal fun LogTimerPage(
         }
 
         else -> Unit
+    }
+}
+
+/** 计时读数卡片：只在这个小组件里读取每秒刷新的 tickNow，计时跳动不会重组整个计时页 */
+@Composable
+private fun LogTimerStatusCard(
+    timerState: LogTimerState,
+    tickNow: State<Long>,
+) {
+    val elapsedSeconds = timerState.elapsedSecondsAt(tickNow.value)
+    val stage = timerState.currentStage
+    val stageElapsedSeconds = (elapsedSeconds - timerState.lastRecordedEndSec).coerceAtLeast(0)
+    SectionCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = Dimens.gapXl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Dimens.gapSm),
+        ) {
+            Text(
+                text = formatTimerText(elapsedSeconds),
+                style = MaterialTheme.typography.displayLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "第 $stage 阶段",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "本阶段 ${formatTimerText(stageElapsedSeconds)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.outline,
+            )
+        }
+    }
+}
+
+/** 计时中的两个操作按钮：用 derivedStateOf 只在「本阶段是否满 1 秒」变化时重组，不随每秒读数刷新 */
+@Composable
+private fun LogTimerActionButtons(
+    timerState: LogTimerState,
+    tickNow: State<Long>,
+    onEnd: () -> Unit,
+    onNextStage: () -> Unit,
+) {
+    val canFinishStage by remember(timerState) {
+        derivedStateOf {
+            timerState.elapsedSecondsAt(tickNow.value) > timerState.lastRecordedEndSec
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
+    ) {
+        AppButton(
+            text = "结束本次",
+            onClick = onEnd,
+            enabled = canFinishStage,
+            modifier = Modifier.weight(1f),
+        )
+        AppButton(
+            text = "继续",
+            onClick = onNextStage,
+            enabled = canFinishStage && timerState.canContinueToNextStage,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

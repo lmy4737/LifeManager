@@ -18,6 +18,9 @@ android {
 
     buildTypes {
         release {
+            // 个人离线应用：release 沿用本机 debug keystore 签名，生成可直接安装、可覆盖升级的包。
+            // 仍不开启 R8/资源压缩（避免未在真机验证的 release-only 反射/裁剪问题）；以后正式上架前再换自己的发布 keystore 并评估混淆。
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
         }
     }
