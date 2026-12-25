@@ -57,6 +57,11 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     // 页面切换动画（版本由 Compose BOM 统一管理）
     implementation("androidx.compose.animation:animation")
+    // Markdown 渲染（文档模块用；经典稳定版 4.6.2，不依赖 WebView）
+    implementation("io.noties.markwon:core:4.6.2")
+    implementation("io.noties.markwon:ext-tables:4.6.2")
+    implementation("io.noties.markwon:ext-strikethrough:4.6.2")
+    implementation("io.noties.markwon:ext-tasklist:4.6.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // 本地 JVM 测试（Robolectric，无需真机/模拟器即可跑 Compose 启动与页面跳转测试）
