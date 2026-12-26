@@ -1,0 +1,59 @@
+name: 问题反馈 · Bug report
+description: 反馈一个可复现的问题（请勿附带包含隐私内容的备份文件）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请先确认：
+        - 你下载的是最新 Release 中的 APK；
+        - 反馈中**不要**包含备份 JSON、私密记录内容、真实姓名或其他个人敏感信息。
+  - type: input
+    id: version
+    attributes:
+      label: App 版本
+      placeholder: "例如 v0.6.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      placeholder: "例如 小米 14 / Android 15；或平板型号；横屏还是竖屏"
+    validations:
+      required: true
+  - type: dropdown
+    id: module
+    attributes:
+      label: 相关模块
+      options:
+        - 母界面 / 导航 / 动画
+        - 今日待办
+        - 健身记录
+        - 文档仓库
+        - 记录（私密时长）
+        - 设置 / 背景 / 主题
+        - 开屏 / 图标
+        - 备份导出 / 导入
+        - 构建 / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: "1. 打开……\n2. 点击……\n3. 看到……"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为与实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 可附截图（请先打码/避开隐私内容）；是否使用自定义背景、黑/白主题等。

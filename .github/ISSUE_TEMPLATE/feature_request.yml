@@ -1,0 +1,31 @@
+name: 功能建议 · Feature request
+description: 提出一个新功能或体验改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 先描述使用场景与当前的痛点，而不是直接指定实现方式。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你设想的方案
+      description: 可选；可以描述交互、界面位置或数据如何保存。
+  - type: textarea
+    id: constraints
+    attributes:
+      label: 约束与边界
+      description: 例如是否必须纯离线、是否接受新依赖、是否需要兼容旧备份等。
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认
+      options:
+        - label: 我已搜索过现有 Issues，没有重复建议
+          required: true
+        - label: 我理解项目优先保持纯离线、无账号、圆角液态玻璃风格
+          required: false

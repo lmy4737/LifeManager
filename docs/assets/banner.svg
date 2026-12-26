@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="520" viewBox="0 0 1600 520" role="img" aria-label="人生管理器 Life Manager">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0A0A0A"/>
+      <stop offset="55%" stop-color="#111111"/>
+      <stop offset="100%" stop-color="#1B1B1B"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.18" cy="0.12" r="0.7">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.88" cy="0.9" r="0.65">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="stroke" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="28"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="520" rx="36" fill="url(#bg)"/>
+  <rect width="1600" height="520" rx="36" fill="url(#glowA)"/>
+  <rect width="1600" height="520" rx="36" fill="url(#glowB)"/>
+
+  <!-- subtle grid -->
+  <g stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1">
+    <path d="M80 0V520M240 0V520M400 0V520M560 0V520M720 0V520M880 0V520M1040 0V520M1200 0V520M1360 0V520M1520 0V520"/>
+    <path d="M0 90H1600M0 210H1600M0 330H1600M0 450H1600"/>
+  </g>
+
+  <!-- left copy -->
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',system-ui,sans-serif">
+    <text x="100" y="132" fill="#FFFFFF" fill-opacity="0.54" font-size="22" letter-spacing="6">OFFLINE · NO ACCOUNT · ANDROID</text>
+
+    <text x="96" y="248" fill="#FFFFFF" font-size="96" font-weight="700" letter-spacing="4">人生管理器</text>
+    <text x="100" y="300" fill="#FFFFFF" fill-opacity="0.72" font-size="30" letter-spacing="14">LIFE MANAGER</text>
+    <text x="100" y="362" fill="#FFFFFF" fill-opacity="0.62" font-size="24">把日程、训练、文档与私密记录，收进一块安静的玻璃里。</text>
+
+    <g font-size="19" fill="#FFFFFF" fill-opacity="0.72">
+      <rect x="100" y="402" width="154" height="46" rx="23" fill="url(#glass)" stroke="url(#stroke)" stroke-width="1.5"/>
+      <text x="177" y="432" text-anchor="middle">Android 8.0+</text>
+
+      <rect x="268" y="402" width="188" height="46" rx="23" fill="url(#glass)" stroke="url(#stroke)" stroke-width="1.5"/>
+      <text x="362" y="432" text-anchor="middle">Jetpack Compose</text>
+
+      <rect x="470" y="402" width="164" height="46" rx="23" fill="url(#glass)" stroke="url(#stroke)" stroke-width="1.5"/>
+      <text x="552" y="432" text-anchor="middle">纯本地存储</text>
+
+      <rect x="648" y="402" width="196" height="46" rx="23" fill="url(#glass)" stroke="url(#stroke)" stroke-width="1.5"/>
+      <text x="746" y="432" text-anchor="middle">圆角液态玻璃</text>
+    </g>
+  </g>
+
+  <!-- right glass illustration -->
+  <g transform="translate(1210 260)">
+    <circle cx="0" cy="0" r="150" fill="#FFFFFF" fill-opacity="0.06" filter="url(#blur)"/>
+    <rect x="-150" y="-150" width="300" height="300" rx="76" fill="url(#glass)" stroke="url(#stroke)" stroke-width="2"/>
+    <rect x="-116" y="-116" width="232" height="232" rx="58" fill="#FFFFFF" fill-opacity="0.04" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="1.5"/>
+
+    <!-- flat hourglass -->
+    <g fill="#FFFFFF">
+      <path d="M-56 -82H56C58 -82 60 -79 58 -76L12 0L58 76C60 79 58 82 56 82H-56C-58 82 -60 79 -58 76L-12 0L-58 -76C-60 -79 -58 -82 -56 -82Z" fill-opacity="0.94"/>
+      <path d="M-42 -66H42L0 -10Z" fill="#0C0C0C" fill-opacity="0.92"/>
+      <path d="M-42 66H42L0 10Z" fill="#0C0C0C" fill-opacity="0.92"/>
+    </g>
+    <text x="0" y="190" text-anchor="middle" fill="#FFFFFF" fill-opacity="0.45" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="18" letter-spacing="5">v0.6.0</text>
+  </g>
+
+  <rect x="1" y="1" width="1598" height="518" rx="35" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2"/>
+</svg>
