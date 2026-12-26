@@ -27,6 +27,17 @@ object BackgroundTone {
     /** 黑主题 + 浅色壁纸时，液态玻璃卡片/顶栏/底栏的最高可读性底色下限 */
     const val MAX_GLASS_FLOOR_DARK = 0.90f
 
+    /**
+     * 无框文字在壁纸上的黑白切换阈值（按 sRGB 编码亮度）：
+     * 黑白在灰底上的对比度交叉点约 0.46；低于它用白字更清楚，高于它用黑字更清楚。
+     * 用于母界面问候语等直接浮在壁纸上的文字。
+     */
+    const val TEXT_LIGHT_THRESHOLD = 0.46f
+
+    /** 根据文字落点附近的壁纸平均亮度（0..1），决定用浅色字（true）还是深色字（false） */
+    fun prefersLightText(meanLuma: Float): Boolean =
+        meanLuma.coerceIn(0f, 1f) < TEXT_LIGHT_THRESHOLD
+
     /** 单个 ARGB 像素的感知亮度（0..1，按 sRGB 编码值加权，不做线性化） */
     fun lumaOf(argb: Int): Float {
         val r = (argb shr 16) and 0xFF

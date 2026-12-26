@@ -45,6 +45,12 @@ val LocalGlassAlpha = compositionLocalOf { 0.55f }
  */
 val LocalCustomBackgroundLuma = compositionLocalOf<Float?> { null }
 
+/**
+ * 当前自定义背景图在屏幕中央带（母界面问候语落点）的平均亮度（0..1）；null 表示默认背景。
+ * 非 null 时，母界面问候语不套玻璃框，而是按该亮度自动切换黑/白字并加柔和阴影（见 TimeGreeting）。
+ */
+val LocalCustomBackgroundCenterLuma = compositionLocalOf<Float?> { null }
+
 /** 当前内容是否已经在一块玻璃表面上（SectionCard / GlassDialog）；已是玻璃面时不再重复垫文字底板 */
 val LocalInsideGlassCard = compositionLocalOf { false }
 

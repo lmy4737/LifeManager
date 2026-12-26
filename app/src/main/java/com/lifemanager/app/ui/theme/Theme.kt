@@ -83,6 +83,12 @@ data class GlassTokens(
     val backgroundScrim: Color,
     /** 当前是否为黑色主题（供背景遮罩 / 玻璃可读性下限判断明暗，避免再从颜色反推） */
     val isDark: Boolean,
+    /** 自定义壁纸上的无框文字：深色壁纸用浅色字、浅色壁纸用深色字（按落点附近壁纸亮度自动切换） */
+    val imageTextOnDark: Color,
+    val imageTextOnLight: Color,
+    /** 无框文字背后的柔和阴影：浅色字配深色影、深色字配浅色晕，只在壁纸亮暗混杂处显形 */
+    val imageTextShadowForLight: Color,
+    val imageTextShadowForDark: Color,
 )
 
 private val LightGlassTokens = GlassTokens(
@@ -96,6 +102,10 @@ private val LightGlassTokens = GlassTokens(
     glassSheen = Color(0x40FFFFFF),
     backgroundScrim = Color(0xFFFFFFFF),
     isDark = false,
+    imageTextOnDark = Color(0xFFFFFFFF),
+    imageTextOnLight = Color(0xFF000000),
+    imageTextShadowForLight = Color(0xFF000000),
+    imageTextShadowForDark = Color(0xFFFFFFFF),
 )
 
 private val DarkGlassTokens = GlassTokens(
@@ -109,6 +119,10 @@ private val DarkGlassTokens = GlassTokens(
     glassSheen = Color(0x26FFFFFF),
     backgroundScrim = Color(0xFF000000),
     isDark = true,
+    imageTextOnDark = Color(0xFFFFFFFF),
+    imageTextOnLight = Color(0xFF000000),
+    imageTextShadowForLight = Color(0xFF000000),
+    imageTextShadowForDark = Color(0xFFFFFFFF),
 )
 
 val LocalGlassTokens = staticCompositionLocalOf { LightGlassTokens }

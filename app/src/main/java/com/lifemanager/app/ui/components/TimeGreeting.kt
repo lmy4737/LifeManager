@@ -6,8 +6,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import com.lifemanager.app.data.background.BackgroundTone
 import com.lifemanager.app.ui.theme.Dimens
+import com.lifemanager.app.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.delay
 import java.time.LocalTime
 
@@ -15,6 +22,11 @@ import java.time.LocalTime
  * 问候语：严格读取手机本地时间，每 15 秒刷新一次（跨小时/跨天自动更新）。
  * 24 小时制：「15点了，下午才刚刚开始哦」；12 小时制：「下午3点了，下午才刚刚开始哦」。
  * 字体：直接使用手机系统字体，不指定任何自定义字体。
+ *
+ * 自定义背景：问候语是直接浮在壁纸上的纯文字，不套玻璃框/底板；
+ * 按壁纸在问候语落点（屏幕中央横带）的平均亮度自动切换深色或浅色字，
+ * 并加一层与字色相反的柔和阴影（浅色字配深色影、深色字配浅色晕）：
+ * 均匀壁纸上几乎看不出阴影，只在壁纸亮暗混杂/与字色冲突处兜住可读性。默认背景保持原主题色。
  */
 @Composable
 fun TimeGreeting(
@@ -39,17 +51,38 @@ fun TimeGreeting(
         "$ampm$h12"
     }
 
+    val centerLuma = LocalCustomBackgroundCenterLuma.current
+    val baseStyle = MaterialTheme.typography.titleLarge
+    val textColor: Color
+    val textStyle: TextStyle
+    if (centerLuma == null) {
+        textColor = MaterialTheme.colorScheme.primary
+        textStyle = baseStyle
+    } else {
+        val tokens = LocalGlassTokens.current
+        val useLightText = BackgroundTone.prefersLightText(centerLuma)
+        textColor = if (useLightText) tokens.imageTextOnDark else tokens.imageTextOnLight
+        val shadowColor = if (useLightText) {
+            tokens.imageTextShadowForLight
+        } else {
+            tokens.imageTextShadowForDark
+        }
+        val shadowBlurPx = with(LocalDensity.current) { Dimens.backdropTextShadowBlur.toPx() }
+        textStyle = baseStyle.copy(
+            shadow = Shadow(
+                color = shadowColor.copy(alpha = 0.60f),
+                offset = Offset.Zero,
+                blurRadius = shadowBlurPx,
+            ),
+        )
+    }
+
     Text(
         text = "${hourLabel}点了，${greetingPhrase(hour)}",
-        style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.primary,
+        style = textStyle,
+        color = textColor,
         textAlign = textAlign,
-        // 自定义背景下问候语直接浮在壁纸上，自动垫一块圆角玻璃保证可读；默认背景保持原样
-        modifier = modifier.glassPlateIfCustomBackground(
-            shape = MaterialTheme.shapes.large,
-            horizontalPadding = Dimens.gapXl,
-            verticalPadding = Dimens.gapLg,
-        ),
+        modifier = modifier,
     )
 }
 

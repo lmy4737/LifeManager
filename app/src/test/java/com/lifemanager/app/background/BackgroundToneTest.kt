@@ -86,4 +86,16 @@ class BackgroundToneTest {
             assertTrue(dark >= 0f && dark <= BackgroundTone.MAX_GLASS_FLOOR_DARK)
         }
     }
+
+    @Test
+    fun prefersLightText_switchesAtContrastCrossover() {
+        // 深色底用白字、浅色底用黑字；阈值本身归深色字（对比度略高的一侧）
+        assertTrue(BackgroundTone.prefersLightText(0.05f))
+        assertTrue(BackgroundTone.prefersLightText(BackgroundTone.TEXT_LIGHT_THRESHOLD - 0.001f))
+        assertTrue(!BackgroundTone.prefersLightText(BackgroundTone.TEXT_LIGHT_THRESHOLD))
+        assertTrue(!BackgroundTone.prefersLightText(0.95f))
+        // 越界输入按 0..1 处理
+        assertTrue(BackgroundTone.prefersLightText(-1f))
+        assertTrue(!BackgroundTone.prefersLightText(2f))
+    }
 }

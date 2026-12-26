@@ -44,4 +44,23 @@ class BackgroundToneAnalyzerTest {
             bitmap.recycle()
         }
     }
+
+    @Test
+    fun centerBandLuma_followsGreetingAreaInsteadOfWholeImage() {
+        // 上 1/3 深色、下 2/3 纯白：整图偏亮到 0.67 左右，但屏幕中央问候语落点是纯白，应接近 1
+        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        try {
+            for (y in 0 until 64) {
+                for (x in 0 until 64) {
+                    bitmap.setPixel(x, y, if (y < 20) Color.BLACK else Color.WHITE)
+                }
+            }
+            val sample = BackgroundToneAnalyzer.analyze(bitmap)
+            assertTrue(sample.centerLuma > 0.95f)
+            assertTrue(sample.centerLuma - sample.meanLuma > 0.2f)
+            assertEquals(sample.centerLuma, BackgroundToneAnalyzer.centerLumaOf(bitmap), 1e-4f)
+        } finally {
+            bitmap.recycle()
+        }
+    }
 }

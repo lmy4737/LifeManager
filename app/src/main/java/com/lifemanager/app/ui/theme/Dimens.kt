@@ -44,4 +44,7 @@ object Dimens {
 
     /** 设置页「背景」区块的预览高度 */
     val backgroundPreviewHeight = 160.dp
+
+    /** 自定义壁纸上无框文字（母界面问候语）的柔和阴影模糊半径 */
+    val backdropTextShadowBlur = 12.dp
 }

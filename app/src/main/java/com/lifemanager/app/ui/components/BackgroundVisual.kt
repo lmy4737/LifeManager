@@ -8,10 +8,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** 已解码的自定义背景：位图 + 平均亮度（0..1），根布局与设置页预览共用；只在背景文件变化时加载一次 */
+/**
+ * 已解码的自定义背景：位图 + 整图平均亮度 + 屏幕中央带亮度。
+ * [toneLuma] 用于背景遮罩/液态玻璃可读性下限；[centerLuma] 用于母界面无框问候语的黑白字色选择。
+ * 根布局与设置页预览共用在后台线程加载的结果，只在背景文件变化时加载一次。
+ */
 data class BackgroundVisual(
     val bitmap: ImageBitmap,
     val toneLuma: Float,
+    val centerLuma: Float,
 )
 
 /**
@@ -21,8 +26,10 @@ data class BackgroundVisual(
 suspend fun loadBackgroundVisual(repository: BackgroundRepository, file: File): BackgroundVisual? =
     withContext(Dispatchers.Default) {
         val bitmap = repository.decodeImage(file) ?: return@withContext null
+        val sample = BackgroundToneAnalyzer.analyze(bitmap)
         BackgroundVisual(
             bitmap = bitmap.asImageBitmap(),
-            toneLuma = BackgroundToneAnalyzer.meanLumaOf(bitmap),
+            toneLuma = sample.meanLuma,
+            centerLuma = sample.centerLuma,
         )
     }
