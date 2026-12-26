@@ -36,6 +36,10 @@ class LogTimerEndFlowTest {
 
     @Test
     fun endButton_showsAllEndFormFields_andSavesRecord() {
+        // 等开屏动画播完再点击，避免被开屏层拦截
+        composeRule.mainClock.advanceTimeBy(2500)
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithText("记录").performClick()
         composeRule.waitForIdle()
 

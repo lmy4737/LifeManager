@@ -34,6 +34,9 @@ class TabletMediumLayoutTest {
 
     @Test
     fun mediumWidth_smokeNavigateAllModulesAndDialogs() {
+        // 等开屏动画播完，避免开屏层拦截点击
+        composeRule.mainClock.advanceTimeBy(2500)
+        composeRule.waitForIdle()
         val screenWidthDp = composeRule.activity.resources.configuration.screenWidthDp
         assertEquals(WindowWidthClass.Medium, windowWidthClassFor(screenWidthDp))
         val rootWidthPx = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.width

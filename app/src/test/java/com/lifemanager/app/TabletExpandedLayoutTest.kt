@@ -36,6 +36,12 @@ class TabletExpandedLayoutTest {
 
     private val density: Float get() = composeRule.density.density
 
+    /** 等开屏动画播完，避免开屏层拦截点击 */
+    private fun finishSplash() {
+        composeRule.mainClock.advanceTimeBy(2500)
+        composeRule.waitForIdle()
+    }
+
     private fun dpToPx(value: Int): Float = value * density
 
     /** 在主界面 root 还只有一个时取屏幕尺寸（打开 Dialog 后会有主窗口 + 弹窗两个 root，不能再用 onRoot） */
@@ -59,6 +65,7 @@ class TabletExpandedLayoutTest {
 
     @Test
     fun expandedWidth_usesMediumClassAndConstrainsHomeNav() {
+        finishSplash()
         val screenWidthDp = composeRule.activity.resources.configuration.screenWidthDp
         assertEquals(WindowWidthClass.Expanded, windowWidthClassFor(screenWidthDp))
         val rootWidthPx = screenSize().first
@@ -71,6 +78,7 @@ class TabletExpandedLayoutTest {
 
     @Test
     fun allModulesOpenNavigateAndDialogsFitOnExpandedTablet() {
+        finishSplash()
         val (rootWidthPx, rootHeightPx) = screenSize()
         // 今日待办：内容列与顶栏限宽居中 + 添加弹窗限宽居中
         composeRule.onNodeWithText("今日待办").performClick()

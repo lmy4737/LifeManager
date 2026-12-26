@@ -26,6 +26,10 @@ class AppStartupTest {
 
     @Test
     fun launchesToHome_andNavigatesIntoSubPages() {
+        // 先让开屏动画播完（约 1.36 秒），否则开屏层会拦截点击
+        composeRule.mainClock.advanceTimeBy(2500)
+        composeRule.waitForIdle()
+
         // 母界面底栏：模块入口都在
         composeRule.onNodeWithText("今日待办").assertExists()
         composeRule.onNodeWithText("健身").assertExists()

@@ -78,6 +78,8 @@ object AppTestTags {
     const val SUBPAGE_TOP_BAR = "subpage_top_bar"
     const val HOME_BOTTOM_NAV = "home_bottom_nav"
     const val GLASS_DIALOG = "glass_dialog"
+    const val APP_SPLASH = "app_splash"
+    const val APP_SPLASH_TEXT = "app_splash_text"
 }
 
 /** 页面容器：可滚动 + 统一边距 + 统一间距。每个页面最外层内容区都用它。

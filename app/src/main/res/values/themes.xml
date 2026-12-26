@@ -1,3 +1,10 @@
 <resources>
-    <style name="Theme.LifeManager" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- 浅色主题（纯白底）；深色主题在运行时通过 setTheme(Theme.LifeManager.Dark) 切换 -->
+    <style name="Theme.LifeManager" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background_light</item>
+    </style>
+    <!-- 深色主题（纯黑底） -->
+    <style name="Theme.LifeManager.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background_dark</item>
+    </style>
 </resources>

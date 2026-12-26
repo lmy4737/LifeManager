@@ -47,4 +47,7 @@ object Dimens {
 
     /** 自定义壁纸上无框文字（母界面问候语）的柔和阴影模糊半径 */
     val backdropTextShadowBlur = 12.dp
+
+    /** 开屏文字入场/退场时的轻微位移距离 */
+    val splashTextRise = 14.dp
 }
