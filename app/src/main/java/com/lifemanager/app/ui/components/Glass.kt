@@ -95,8 +95,10 @@ fun Modifier.liquidGlass(
     } ?: 0f
     // 自定义背景与主题明暗冲突时自动抬到可读性下限；否则完全按滑杆
     val alpha = (maxOf(requested, floor).coerceIn(0f, 1f) * alphaScale).coerceIn(0f, 1f)
+    // 不在这里套 Modifier.clip(shape)：那会给每块玻璃都创建一个 graphicsLayer（设置页滚动时会有二十多个离屏层）。
+    // 直接用缓存好的圆角 Path 填充渐变 + 描边，视觉一致，滚动时合成层数量大幅减少；
+    // 需要裁剪点击水波纹/子内容的少数入口（底栏、顶栏、可点击卡片/按钮）由调用方自己加 clip。
     return this
-        .clip(shape)
         .drawWithCache {
             val fill = Brush.verticalGradient(
                 colors = listOf(
@@ -112,8 +114,8 @@ fun Modifier.liquidGlass(
             val outline = shape.createOutline(size, layoutDirection, this).toPath()
             val stroke = Stroke(width = Dimens.glassBorderWidth.toPx())
             onDrawBehind {
-                drawRect(brush = fill)
-                drawRect(brush = sheen)
+                drawPath(path = outline, brush = fill)
+                drawPath(path = outline, brush = sheen)
                 drawPath(path = outline, brush = rim, style = stroke)
             }
         }

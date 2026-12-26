@@ -18,7 +18,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,8 +33,7 @@ import com.lifemanager.app.data.background.currentWindowSize
 import com.lifemanager.app.data.backup.BackupManager
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppBackground
-import com.lifemanager.app.ui.components.BackgroundVisual
-import com.lifemanager.app.ui.components.loadBackgroundVisual
+import com.lifemanager.app.ui.components.LocalBackgroundVisual
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.BulletItem
 import com.lifemanager.app.ui.components.Footnote
@@ -104,16 +102,8 @@ fun SettingsScreen(
     )
     val backgroundState by backgroundRepository.state.collectAsState()
 
-    // 预览只在背景变化（导入/恢复默认/备份还原）时在后台解码并算一次亮度
-    val backgroundVisual by produceState<BackgroundVisual?>(
-        initialValue = null,
-        backgroundState.file?.absolutePath,
-        backgroundState.revision,
-    ) {
-        val file = backgroundState.file
-        value = if (file == null) null else loadBackgroundVisual(backgroundRepository, file)
-    }
-    val backgroundPreview = backgroundVisual?.bitmap
+    // 直接复用根布局已解码好的背景位图/亮度，设置页预览不再重复解码一份整屏大图（省内存、避免进设置页卡顿）
+    val backgroundVisual = LocalBackgroundVisual.current
 
     var backgroundBusy by remember { mutableStateOf(false) }
     var backgroundMessage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -238,16 +228,17 @@ fun SettingsScreen(
                         .height(Dimens.backgroundPreviewHeight)
                         .clip(MaterialTheme.shapes.medium),
                 ) {
-                    if (backgroundPreview != null) {
+                    if (backgroundVisual != null) {
+                        val bitmap = backgroundVisual.bitmap
                         val tokens = LocalGlassTokens.current
                         val previewScrim = tokens.backgroundScrim.copy(
                             alpha = BackgroundTone.scrimAlpha(
-                                backgroundVisual?.toneLuma ?: BackgroundTone.DEFAULT_MEAN_LUMA,
+                                backgroundVisual.toneLuma,
                                 darkTheme = tokens.isDark,
                             ),
                         )
                         Image(
-                            bitmap = backgroundPreview,
+                            bitmap = bitmap,
                             contentDescription = "当前背景预览",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

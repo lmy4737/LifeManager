@@ -502,7 +502,8 @@ private fun EndFormDialog(
     val strokes = parseStrokes(strokesInput)
     val canSubmit = !busy && levelIndex >= 0 && ejaculatedIndex >= 0 && strokes != null
 
-    GlassDialog(onDismissRequest = onDismissRequest) {
+    // 结束表单自己管理滚动（中间表单区可滚动、标题与底部按钮固定），不能套在 GlassDialog 的外层滚动里
+    GlassDialog(onDismissRequest = onDismissRequest, scrollable = false) {
         Text(
             text = if (forced) "已到 20 分钟上限" else "结束本次",
             style = MaterialTheme.typography.titleLarge,

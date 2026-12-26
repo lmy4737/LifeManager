@@ -30,6 +30,7 @@ import com.lifemanager.app.data.background.BackgroundRepository
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppBackground
 import com.lifemanager.app.ui.components.BackgroundVisual
+import com.lifemanager.app.ui.components.LocalBackgroundVisual
 import com.lifemanager.app.ui.components.LocalCustomBackgroundCenterLuma
 import com.lifemanager.app.ui.components.LocalCustomBackgroundLuma
 import com.lifemanager.app.ui.components.LocalGlassAlpha
@@ -145,6 +146,7 @@ fun LifeManagerApp() {
 
         CompositionLocalProvider(
             LocalGlassAlpha provides glassOpacity,
+            LocalBackgroundVisual provides backgroundVisual,
             LocalCustomBackgroundLuma provides backgroundVisual?.toneLuma,
             LocalCustomBackgroundCenterLuma provides backgroundVisual?.centerLuma,
         ) {

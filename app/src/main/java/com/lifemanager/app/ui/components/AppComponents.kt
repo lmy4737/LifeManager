@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -140,6 +141,7 @@ fun SubPageScaffold(
                         .fillMaxWidth()
                         .height(Dimens.topBarHeight)
                         .testTag(AppTestTags.SUBPAGE_TOP_BAR)
+                        .clip(MaterialTheme.shapes.large)
                         .liquidGlass(MaterialTheme.shapes.large)
                         .padding(horizontal = Dimens.gapXs),
                     verticalAlignment = Alignment.CenterVertically,

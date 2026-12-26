@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.ContentWidthContainer
 import com.lifemanager.app.ui.components.GlassDialog
@@ -54,6 +55,7 @@ internal fun LogStartPage(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(Dimens.imagePreviewHeight + Dimens.gapXl)
+                    .clip(CircleShape)
                     .liquidGlass(CircleShape)
                     .clickable { showStartDialog = true },
                 contentAlignment = Alignment.Center,

@@ -52,11 +52,15 @@ fun Modifier.glassDialogSurface(shape: Shape): Modifier {
 
 /**
  * 液态玻璃弹窗：默认 Dialog 动画 + 透明窗口，内容区已套好可读性底板与液态玻璃。
- * 外层负责全宽居中，内层限制最大宽度；内容超出可视高度时在弹窗内部滚动。
+ * 外层负责全宽居中，内层限制最大宽度；默认内容超出可视高度时在弹窗内部滚动。
+ *
+ * [scrollable] = false 时由调用方自己管理内容滚动（如结束表单：标题/按钮固定、中间表单区可滚动，
+ * 内部用了 weight，不能套在带 verticalScroll 的父 Column 里，否则 weight 子项会被压成 0 高度而看不见）。
  */
 @Composable
 fun GlassDialog(
     onDismissRequest: () -> Unit,
+    scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
@@ -69,13 +73,18 @@ fun GlassDialog(
                 .padding(horizontal = Dimens.gapXl, vertical = Dimens.gapXl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            val scrollModifier = if (scrollable) {
+                Modifier.verticalScroll(rememberScrollState())
+            } else {
+                Modifier
+            }
             Column(
                 modifier = Modifier
                     .widthIn(max = Dimens.dialogMaxWidth)
                     .fillMaxWidth()
                     .glassDialogSurface(MaterialTheme.shapes.large)
                     .testTag(AppTestTags.GLASS_DIALOG)
-                    .verticalScroll(rememberScrollState())
+                    .then(scrollModifier)
                     .padding(Dimens.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
             ) {

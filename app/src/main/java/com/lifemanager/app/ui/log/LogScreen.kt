@@ -1,5 +1,7 @@
 package com.lifemanager.app.ui.log
 
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +43,8 @@ fun LogScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    // 保存成功/失败提示统一投递到主线程，避免协程切回线程不确定时 Toast 抛异常
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val repository = remember(context) { LogRepository.shared(context) }
     val settings = remember(context) { SettingsRepository(context) }
     val timeFormat24h by settings.timeFormat24h.collectAsState(initial = true)
@@ -63,7 +67,9 @@ fun LogScreen(
             repository = repository,
             onSaved = {
                 page = PAGE_START
-                Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
+                mainHandler.post {
+                    Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
+                }
             },
             modifier = modifier,
         )
