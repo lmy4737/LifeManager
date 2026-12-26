@@ -1,7 +1,11 @@
 package com.lifemanager.app.backup
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
+import com.lifemanager.app.data.background.BackgroundRepository
 import com.lifemanager.app.data.backup.BackupManager
 import com.lifemanager.app.data.docs.DocsRepository
 import com.lifemanager.app.data.fitness.FitnessRepository
@@ -27,12 +31,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.LocalDate
 
-/** 全局备份（schemaVersion = 3）：四个模块全量导出 → 换机导入一致、v1/v2 兼容、坏文件不污染 */
+/**
+ * 全局备份（schemaVersion = 4）：四个模块 + 自定义背景全量导出 → 换机导入一致、
+ * v1/v2/v3 兼容且保留本机自定义背景、损坏/非法背景图整份拒绝且本机不动。
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class BackupManagerTest {
 
     private lateinit var context: Context
@@ -73,11 +83,29 @@ class BackupManagerTest {
 
     private fun logRepo(tag: String) = LogRepository(context, dbName = "log_bk_$tag.db")
 
+    private fun backgroundRepo(tag: String): BackgroundRepository {
+        val dir = File(context.filesDir, "backgrounds_bk_$tag")
+        dir.deleteRecursively()
+        return BackgroundRepository(context, dirName = "backgrounds_bk_$tag")
+    }
+
+    /** 生成一张真实可解码的 JPEG（归一化后的背景图同样必须能通过完整解码校验） */
+    private fun makeJpeg(width: Int, height: Int, color: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(color)
+        val out = ByteArrayOutputStream()
+        assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out))
+        bitmap.recycle()
+        return out.toByteArray()
+    }
+
     @Test
-    fun fullBackup_restoresEveryModuleIdenticallyOnAnotherPhone() = runBlocking {
+    fun fullBackup_restoresEveryModuleAndBackgroundIdenticallyOnAnotherPhone() = runBlocking {
         val todayA = todayRepo("a")
         val docsA = docsRepo("a")
         val fitnessA = fitnessRepo("a")
+        val logA = logRepo("a")
+        val backgroundA = backgroundRepo("a")
         val day = LocalDate.of(2026, 12, 25)
 
         // 设置：深色、12 小时制、玻璃 0.75、隐藏记录 tab
@@ -88,6 +116,10 @@ class BackupManagerTest {
                 .put("timeFormat24h", false)
                 .put("glassOpacity", 0.75)
         )
+
+        // 自定义背景（归一化后的 JPEG 字节）
+        val backgroundBytesA = makeJpeg(600, 1200, Color.rgb(24, 96, 168))
+        assertTrue(backgroundA.replaceFromBackup(backgroundBytesA))
 
         // 今日待办：一条未完成、一条已完成
         todayA.addTask("买水", note = "2L", date = day)
@@ -116,7 +148,6 @@ class BackupManagerTest {
         fitnessA.addExerciseToDay(planId, 2, squatId)
 
         // 私密记录：两条（一条主动结束 2 阶段未射，一条 20 分钟到点强制结束 4 阶段射了）
-        val logA = logRepo("a")
         val rec1Start = 1_766_000_000_000L
         logA.saveRecord(
             LogRecordDraft(
@@ -146,20 +177,27 @@ class BackupManagerTest {
         )
 
         // 导出（手机 A）
-        val backupJson = BackupManager(settings, todayA, docsA, fitnessA, logA).buildBackupJson()
-        assertTrue(backupJson.contains("\"schemaVersion\": 3"))
+        val backupJson = BackupManager(settings, todayA, docsA, fitnessA, logA, backgroundA).buildBackupJson()
+        assertTrue(backupJson.contains("\"schemaVersion\": 4"))
         assertTrue(backupJson.contains("\"modules\""))
         assertTrue(backupJson.contains("\"today\""))
         assertTrue(backupJson.contains("\"docs\""))
         assertTrue(backupJson.contains("\"fitness\""))
         assertTrue(backupJson.contains("\"log\""))
         assertTrue(backupJson.contains("\"records\""))
+        assertTrue(backupJson.contains("\"background\""))
+        val exportedBackground = JSONObject(backupJson).getJSONObject("background")
+        assertEquals("jpeg", exportedBackground.getString("format"))
+        assertTrue(exportedBackground.getString("data").isNotEmpty())
 
-        // 手机 B：全新的空仓库 + 不同的当前设置
+        // 手机 B：全新的空仓库 + 不同的当前设置 + 本机原有另一张自定义背景
         val todayB = todayRepo("b")
         val docsB = docsRepo("b")
         val fitnessB = fitnessRepo("b")
         val logB = logRepo("b")
+        val backgroundB = backgroundRepo("b")
+        val oldBackgroundB = makeJpeg(600, 1200, Color.rgb(200, 30, 30))
+        assertTrue(backgroundB.replaceFromBackup(oldBackgroundB))
         settings.applySettings(
             JSONObject()
                 .put("hiddenTabs", JSONArray())
@@ -168,13 +206,18 @@ class BackupManagerTest {
                 .put("glassOpacity", 0.3)
         )
 
-        assertTrue(BackupManager(settings, todayB, docsB, fitnessB, logB).restoreBackupJson(backupJson))
+        assertTrue(BackupManager(settings, todayB, docsB, fitnessB, logB, backgroundB).restoreBackupJson(backupJson))
 
         // 设置一致
         assertEquals(SettingsRepository.THEME_DARK, settings.themeMode.first())
         assertFalse(settings.timeFormat24h.first())
         assertEquals(0.75f, settings.glassOpacity.first(), 0.001f)
         assertEquals(setOf("log"), settings.hiddenTabIds.first())
+
+        // 自定义背景一致：B 的本机背景被替换为 A 的归一化背景图字节，文件落在 B 的私有目录
+        assertTrue(backgroundB.state.value.hasCustomBackground)
+        assertArrayEquals(backgroundBytesA, backgroundB.readImageBytes())
+        assertTrue(File(context.filesDir, "backgrounds_bk_b/background.jpg").isFile)
 
         // 今日待办一致
         val tasksB = todayB.tasksOf(day).first()
@@ -253,7 +296,35 @@ class BackupManagerTest {
     }
 
     @Test
-    fun legacyV1Backup_restoresOnlySettings_andKeepsModuleData() = runBlocking {
+    fun v4BackupWithoutCustomBackground_clearsLocalBackgroundOnRestore() = runBlocking {
+        val todayA = todayRepo("v4empty-a")
+        val docsA = docsRepo("v4empty-a")
+        val fitnessA = fitnessRepo("v4empty-a")
+        val logA = logRepo("v4empty-a")
+        val backgroundA = backgroundRepo("v4empty-a")
+
+        val root = JSONObject(BackupManager(settings, todayA, docsA, fitnessA, logA, backgroundA).buildBackupJson())
+        assertEquals(4, root.getInt("schemaVersion"))
+        assertTrue(root.isNull("background"))
+        val backupJson = root.toString()
+
+        // 手机 B 原本有自定义背景
+        val todayB = todayRepo("v4empty-b")
+        val docsB = docsRepo("v4empty-b")
+        val fitnessB = fitnessRepo("v4empty-b")
+        val logB = logRepo("v4empty-b")
+        val backgroundB = backgroundRepo("v4empty-b")
+        assertTrue(backgroundB.replaceFromBackup(makeJpeg(600, 1200, Color.rgb(90, 90, 90))))
+        assertTrue(backgroundB.state.value.hasCustomBackground)
+
+        assertTrue(BackupManager(settings, todayB, docsB, fitnessB, logB, backgroundB).restoreBackupJson(backupJson))
+        // v4 是整机覆盖：备份里没有自定义背景 → 本机恢复默认背景
+        assertFalse(backgroundB.state.value.hasCustomBackground)
+        assertEquals(null, backgroundB.readImageBytes())
+    }
+
+    @Test
+    fun legacyV1Backup_restoresOnlySettings_andKeepsModuleDataAndLocalBackground() = runBlocking {
         settings.setThemeMode(SettingsRepository.THEME_DARK)
         val settingsOnlyV1 = settings.buildBackupJson()
         assertTrue(settingsOnlyV1.contains("\"schemaVersion\": 1"))
@@ -262,6 +333,9 @@ class BackupManagerTest {
         val docsA = docsRepo("v1")
         val fitnessA = fitnessRepo("v1")
         val logA = logRepo("v1")
+        val backgroundA = backgroundRepo("v1")
+        val localBackground = makeJpeg(600, 1200, Color.rgb(15, 80, 50))
+        assertTrue(backgroundA.replaceFromBackup(localBackground))
         todayA.addTask("本机保留的待办")
         docsA.importDoc("本机保留.md", "内容")
         fitnessA.addExercise("本机保留的动作")
@@ -278,22 +352,27 @@ class BackupManagerTest {
 
         // 改掉当前设置，再用 v1 备份恢复
         settings.setThemeMode(SettingsRepository.THEME_LIGHT)
-        assertTrue(BackupManager(settings, todayA, docsA, fitnessA, logA).restoreBackupJson(settingsOnlyV1))
+        assertTrue(
+            BackupManager(settings, todayA, docsA, fitnessA, logA, backgroundA).restoreBackupJson(settingsOnlyV1)
+        )
 
         assertEquals(SettingsRepository.THEME_DARK, settings.themeMode.first())
         assertEquals(1, todayA.tasksOf(LocalDate.now()).first().size)
         assertEquals("本机保留.md", docsA.docs.first().single().fileName)
         assertEquals("本机保留的动作", fitnessA.exercises.first().single().name)
         assertEquals(1, logA.sessions.first().size)
+        // v1 旧备份不动本机自定义背景
+        assertArrayEquals(localBackground, backgroundA.readImageBytes())
     }
 
     @Test
-    fun legacyV2Backup_withoutLog_restoresOtherModules_andKeepsLocalLog() = runBlocking {
-        // 手机 A 用当前版本导出，再改造成 v2 备份（去掉 modules.log、schemaVersion = 2）
+    fun legacyV2Backup_withoutLog_restoresOtherModules_andKeepsLocalLogAndBackground() = runBlocking {
+        // 手机 A 用当前版本导出，再改造成 v2 备份（去掉 modules.log 与 background、schemaVersion = 2）
         val todayA = todayRepo("v2a")
         val docsA = docsRepo("v2a")
         val fitnessA = fitnessRepo("v2a")
         val logA = logRepo("v2a")
+        val backgroundA = backgroundRepo("v2a")
         todayA.addTask("备份里的待办")
         docsA.importDoc("备份.md", "备份内容")
         fitnessA.addExercise("备份动作")
@@ -307,17 +386,21 @@ class BackupManagerTest {
                 stages = listOf(LogStageDraft(1, 60, 12)),
             )
         )
-        val root = JSONObject(BackupManager(settings, todayA, docsA, fitnessA, logA).buildBackupJson())
-        assertEquals(3, root.getInt("schemaVersion"))
+        val root = JSONObject(BackupManager(settings, todayA, docsA, fitnessA, logA, backgroundA).buildBackupJson())
+        assertEquals(4, root.getInt("schemaVersion"))
         root.put("schemaVersion", 2)
         root.getJSONObject("modules").remove("log")
+        root.remove("background")
         val v2Json = root.toString()
 
-        // 手机 B 原本有自己的私密记录
+        // 手机 B 原本有自己的私密记录与自定义背景
         val todayB = todayRepo("v2b")
         val docsB = docsRepo("v2b")
         val fitnessB = fitnessRepo("v2b")
         val logB = logRepo("v2b")
+        val backgroundB = backgroundRepo("v2b")
+        val localBackground = makeJpeg(600, 1200, Color.rgb(180, 40, 120))
+        assertTrue(backgroundB.replaceFromBackup(localBackground))
         logB.saveRecord(
             LogRecordDraft(
                 startedAt = 1_750_000_000_000L,
@@ -329,18 +412,63 @@ class BackupManagerTest {
             )
         )
 
-        assertTrue(BackupManager(settings, todayB, docsB, fitnessB, logB).restoreBackupJson(v2Json))
+        assertTrue(BackupManager(settings, todayB, docsB, fitnessB, logB, backgroundB).restoreBackupJson(v2Json))
 
         // v2 里的三块照常恢复
         assertEquals(listOf("备份里的待办"), todayB.tasksOf(LocalDate.now()).first().map { it.title })
         assertEquals("备份.md", docsB.docs.first().single().fileName)
         assertEquals("备份动作", fitnessB.exercises.first().single().name)
-        // 本机的私密记录原封不动（v2 备份里没有 log）
+        // 本机的私密记录与自定义背景原封不动（v2 备份里没有这两块）
         val kept = logB.sessions.first()
         assertEquals(1, kept.size)
         assertEquals(1_750_000_000_000L, kept.single().startedAt)
         assertEquals(StimulusLevel.HIGH, kept.single().stimulationLevel)
         assertEquals(listOf(120 to 33), kept.single().stages.map { it.endSec to it.strokes })
+        assertArrayEquals(localBackground, backgroundB.readImageBytes())
+    }
+
+    @Test
+    fun legacyV3Backup_withoutBackground_restoresFourModules_andKeepsLocalBackground() = runBlocking {
+        val todayA = todayRepo("v3a")
+        val docsA = docsRepo("v3a")
+        val fitnessA = fitnessRepo("v3a")
+        val logA = logRepo("v3a")
+        val backgroundA = backgroundRepo("v3a")
+        todayA.addTask("v3待办")
+        logA.saveRecord(
+            LogRecordDraft(
+                startedAt = 1_720_000_000_000L,
+                endedAt = 1_720_000_090_000L,
+                stimulationLevel = StimulusLevel.MEDIUM,
+                ejaculated = false,
+                endReason = EndReason.NORMAL,
+                stages = listOf(LogStageDraft(1, 90, 19)),
+            )
+        )
+        // A 导出 v4（含背景），改造成 v3：schemaVersion = 3、去掉 background 字段
+        assertTrue(backgroundA.replaceFromBackup(makeJpeg(600, 1200, Color.rgb(0, 120, 90))))
+        val root = JSONObject(BackupManager(settings, todayA, docsA, fitnessA, logA, backgroundA).buildBackupJson())
+        root.put("schemaVersion", 3)
+        root.remove("background")
+        val v3Json = root.toString()
+
+        val todayB = todayRepo("v3b")
+        val docsB = docsRepo("v3b")
+        val fitnessB = fitnessRepo("v3b")
+        val logB = logRepo("v3b")
+        val backgroundB = backgroundRepo("v3b")
+        val localBackground = makeJpeg(600, 1200, Color.rgb(33, 66, 99))
+        assertTrue(backgroundB.replaceFromBackup(localBackground))
+
+        assertTrue(BackupManager(settings, todayB, docsB, fitnessB, logB, backgroundB).restoreBackupJson(v3Json))
+        // v3 包含 log：私密记录照常恢复
+        assertEquals(listOf("v3待办"), todayB.tasksOf(LocalDate.now()).first().map { it.title })
+        val recordsB = logB.sessions.first()
+        assertEquals(1, recordsB.size)
+        assertEquals(StimulusLevel.MEDIUM, recordsB.single().stimulationLevel)
+        assertEquals(listOf(90 to 19), recordsB.single().stages.map { it.endSec to it.strokes })
+        // 但 v3 没有 background → 保留本机自定义背景
+        assertArrayEquals(localBackground, backgroundB.readImageBytes())
     }
 
     @Test
@@ -349,6 +477,7 @@ class BackupManagerTest {
         val docsA = docsRepo("bad")
         val fitnessA = fitnessRepo("bad")
         val logA = logRepo("bad")
+        val backgroundA = backgroundRepo("bad")
         todayA.addTask("原有待办")
         docsA.importDoc("原有.md", "原有内容")
         val badExerciseId = fitnessA.addExercise("原有动作")
@@ -364,17 +493,20 @@ class BackupManagerTest {
                 stages = listOf(LogStageDraft(1, 80, 21)),
             )
         )
-        val manager = BackupManager(settings, todayA, docsA, fitnessA, logA)
+        assertTrue(backgroundA.replaceFromBackup(makeJpeg(600, 1200, Color.rgb(70, 100, 130))))
+        val manager = BackupManager(settings, todayA, docsA, fitnessA, logA, backgroundA)
         val validJson = manager.buildBackupJson()
 
-        // 不是备份 / 版本不支持 / 非法 JSON
+        // 不是备份 / 版本不支持（v5 超出范围）/ 缺 modules
         assertFalse(manager.restoreBackupJson("not json at all"))
-        assertFalse(manager.restoreBackupJson("{\"app\":\"other\",\"schemaVersion\":3,\"settings\":{}}"))
+        assertFalse(manager.restoreBackupJson("{\"app\":\"other\",\"schemaVersion\":4,\"settings\":{}}"))
+        assertFalse(manager.restoreBackupJson("{\"app\":\"life-manager\",\"schemaVersion\":5,\"settings\":{}}"))
         assertFalse(manager.restoreBackupJson("{\"app\":\"life-manager\",\"schemaVersion\":4,\"settings\":{}}"))
-        assertFalse(manager.restoreBackupJson("{\"app\":\"life-manager\",\"schemaVersion\":3,\"settings\":{}}"))
 
         // 被篡改：文档文件名带路径穿越 → 整体拒绝，设置和四个模块都不动
         settings.setThemeMode(SettingsRepository.THEME_LIGHT)
+        val localBackground = makeJpeg(600, 1200, Color.rgb(5, 5, 5))
+        assertTrue(backgroundA.replaceFromBackup(localBackground))
         val tampered = validJson.replace("\"原有.md\"", "\"../evil.md\"")
         assertTrue(tampered != validJson)
         assertFalse(manager.restoreBackupJson(tampered))
@@ -383,6 +515,7 @@ class BackupManagerTest {
         assertEquals(listOf("原有.md"), docsA.docs.first().map { it.fileName })
         assertEquals(listOf("原有动作"), fitnessA.exercises.first().map { it.name })
         assertEquals(1, logA.sessions.first().size)
+        assertArrayEquals(localBackground, backgroundA.readImageBytes())
 
         // 被篡改：私密记录阶段 endSec = 0 → 整体拒绝，本机私密记录不动
         val badStageSec = JSONObject(validJson)
@@ -411,5 +544,51 @@ class BackupManagerTest {
             .getJSONObject(0).put("dayIndex", 9)
         assertFalse(manager.restoreBackupJson(badDay.toString()))
         assertEquals(listOf("原有动作"), fitnessA.exercises.first().map { it.name })
+
+        // 损坏/非法背景图：base64 非法 → 整份备份拒绝，本机全部数据（含背景）不动
+        val badBase64 = JSONObject(validJson)
+        badBase64.put("background", JSONObject().put("data", "@@@not-base64@@@"))
+        assertFalse(manager.restoreBackupJson(badBase64.toString()))
+        assertEquals(SettingsRepository.THEME_LIGHT, settings.themeMode.first())
+        assertEquals(listOf("原有待办"), todayA.tasksOf(LocalDate.now()).first().map { it.title })
+        assertEquals(listOf("原有.md"), docsA.docs.first().map { it.fileName })
+        assertArrayEquals(localBackground, backgroundA.readImageBytes())
+
+        // 非法背景图：不是图片字节 → 拒绝
+        val notImage = JSONObject(validJson)
+        notImage.put(
+            "background",
+            JSONObject().put("data", Base64.encodeToString("hello world".toByteArray(), Base64.NO_WRAP)),
+        )
+        assertFalse(manager.restoreBackupJson(notImage.toString()))
+        assertArrayEquals(localBackground, backgroundA.readImageBytes())
+
+        // 非法背景图：只有 JPEG 头尾、内容损坏无法解码 → 拒绝
+        val fakeJpeg = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(),
+            0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00,
+            0xFF.toByte(), 0xD9.toByte(),
+        )
+        val corrupt = JSONObject(validJson)
+        corrupt.put(
+            "background",
+            JSONObject().put("data", Base64.encodeToString(fakeJpeg, Base64.NO_WRAP)),
+        )
+        assertFalse(manager.restoreBackupJson(corrupt.toString()))
+        assertArrayEquals(localBackground, backgroundA.readImageBytes())
+
+        // 非法背景图：尺寸超过归一化上限（长边 4200 > 4096）→ 拒绝
+        val oversized = JSONObject(validJson)
+        oversized.put(
+            "background",
+            JSONObject().put("data", Base64.encodeToString(makeJpeg(4200, 1000, Color.GRAY), Base64.NO_WRAP)),
+        )
+        assertFalse(manager.restoreBackupJson(oversized.toString()))
+        assertArrayEquals(localBackground, backgroundA.readImageBytes())
+
+        // 非法背景图字段类型（不是对象也不是 null）→ 拒绝
+        val badType = JSONObject(validJson).put("background", "oops")
+        assertFalse(manager.restoreBackupJson(badType.toString()))
+        assertArrayEquals(localBackground, backgroundA.readImageBytes())
     }
 }

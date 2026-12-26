@@ -37,4 +37,11 @@ object Dimens {
     /** 图片：动作卡片缩略图 / 编辑页大图预览（fitness 模块用） */
     val thumbSize = 56.dp
     val imagePreviewHeight = 180.dp
+
+    /** 平板/大屏适配：内容列、液态玻璃弹窗的最大宽度（medium/expanded 档位限制并水平居中；手机 compact 不受影响） */
+    val contentMaxWidth = 720.dp
+    val dialogMaxWidth = 520.dp
+
+    /** 设置页「背景」区块的预览高度 */
+    val backgroundPreviewHeight = 160.dp
 }

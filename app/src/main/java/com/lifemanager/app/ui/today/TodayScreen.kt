@@ -1,6 +1,5 @@
 package com.lifemanager.app.ui.today
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -33,27 +32,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.util.lerp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.data.today.TodayRepository
 import com.lifemanager.app.data.today.TodoTask
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.EmptyState
 import com.lifemanager.app.ui.components.Footnote
-import com.lifemanager.app.ui.components.LocalGlassAlpha
+import com.lifemanager.app.ui.components.GlassDialog
+import com.lifemanager.app.ui.components.GlassDialogActions
 import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
 import com.lifemanager.app.ui.components.SectionCard
 import com.lifemanager.app.ui.components.SubPageScaffold
-import com.lifemanager.app.ui.components.liquidGlass
 import com.lifemanager.app.ui.theme.Dimens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -244,76 +238,6 @@ fun TodayScreen(
                 tasks = tasks.filterNot { it.id == deletingTask.id }
                 scope.launch { repository.deleteTask(deletingTask.id) }
             },
-        )
-    }
-}
-
-/**
- * 弹窗玻璃表面：先用一层可读性底板挡住下层页面的文字，再叠全站同款的 Modifier.liquidGlass。
- *
- * 普通卡片背后只有 AppBackground 的柔和灰阶光斑，半透明玻璃就够看；
- * 但弹窗背后是带文字的页面，纯半透明玻璃会把文字透上来导致看不清。
- * 底板不透明度随 LocalGlassAlpha 线性同步（0.82~0.94），液态玻璃层本身仍严格按设置里的玻璃不透明度绘制，
- * 所以拖设置滑杆时弹窗和卡片、顶栏一起变透/变实，同时保证滑杆拉到最低时弹窗里的字也看得清。
- */
-@Composable
-private fun Modifier.glassDialogSurface(shape: Shape): Modifier {
-    val glassAlpha = LocalGlassAlpha.current
-    val progress = ((glassAlpha - SettingsRepository.GLASS_OPACITY_MIN) /
-        (SettingsRepository.GLASS_OPACITY_MAX - SettingsRepository.GLASS_OPACITY_MIN)).coerceIn(0f, 1f)
-    val floorAlpha = lerp(0.82f, 0.94f, progress)
-    return this
-        .background(MaterialTheme.colorScheme.surface.copy(alpha = floorAlpha), shape)
-        .liquidGlass(shape)
-}
-
-/**
- * 液态玻璃弹窗外壳：默认 Dialog 动画 + 透明窗口，
- * 玻璃由 Modifier.liquidGlass 绘制，自动读取 LocalGlassAlpha，和卡片/顶栏随设置里的不透明度滑杆严格同步。
- */
-@Composable
-private fun GlassDialog(
-    onDismissRequest: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Dimens.gapXl, vertical = Dimens.gapXl)
-                .glassDialogSurface(MaterialTheme.shapes.large)
-                .padding(Dimens.cardPadding),
-            verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
-            content = content,
-        )
-    }
-}
-
-/** 弹窗底部一对胶囊按钮：取消 / 确认（确认可禁用） */
-@Composable
-private fun GlassDialogActions(
-    confirmText: String,
-    confirmEnabled: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
-    ) {
-        AppButton(
-            text = "取消",
-            onClick = onDismiss,
-            modifier = Modifier.weight(1f),
-        )
-        AppButton(
-            text = confirmText,
-            onClick = onConfirm,
-            enabled = confirmEnabled,
-            modifier = Modifier.weight(1f),
         )
     }
 }

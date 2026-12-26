@@ -4,18 +4,22 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.lifemanager.app.ui.theme.Dimens
 
@@ -41,20 +46,62 @@ import com.lifemanager.app.ui.theme.Dimens
  * 约定：分支页面只从这里和 ui/theme 取值，不自己写颜色/字号/间距。
  */
 
-/** 页面容器：可滚动 + 统一边距 + 统一间距。每个页面最外层内容区都用它。 */
+/**
+ * 内容宽度容器：窗口宽度超过 [Dimens.contentMaxWidth]（平板 medium/expanded 档位）时限制最大宽度并水平居中，
+ * 手机 compact 档位（窗口 < 600dp，远小于 720dp）保持原来的全宽布局不变。
+ * 所有模块页面都通过它（或 PageContainer）自动获得平板限宽居中。
+ */
+@Composable
+fun ContentWidthContainer(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = Dimens.contentMaxWidth)
+                .fillMaxWidth()
+                .fillMaxHeight(),
+            content = content,
+        )
+    }
+}
+
+/** 测试用语义标签（不是业务逻辑，仅用于 Robolectric 平板冒烟测试断言宽度与居中） */
+object AppTestTags {
+    const val PAGE_CONTENT = "page_content"
+    const val SUBPAGE_TOP_BAR = "subpage_top_bar"
+    const val HOME_BOTTOM_NAV = "home_bottom_nav"
+    const val GLASS_DIALOG = "glass_dialog"
+}
+
+/** 页面容器：可滚动 + 统一边距 + 统一间距。每个页面最外层内容区都用它。
+ * 在平板等宽屏上内容列最大宽度限制为 [Dimens.contentMaxWidth] 并水平居中；手机上保持全宽。
+ */
 @Composable
 fun PageContainer(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Dimens.screenHorizontal, vertical = Dimens.screenVertical),
-        verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
-        content = content,
-    )
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = Dimens.contentMaxWidth)
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .testTag(AppTestTags.PAGE_CONTENT)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Dimens.screenHorizontal, vertical = Dimens.screenVertical),
+            verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
+            content = content,
+        )
+    }
 }
 
 /**
@@ -75,30 +122,43 @@ fun SubPageScaffold(
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        Row(
-            modifier = Modifier
-                .padding(horizontal = Dimens.screenHorizontal)
-                .padding(top = Dimens.gapSm, bottom = Dimens.gapXs)
-                .fillMaxWidth()
-                .height(Dimens.topBarHeight)
-                .liquidGlass(MaterialTheme.shapes.large)
-                .padding(horizontal = Dimens.gapXs),
-            verticalAlignment = Alignment.CenterVertically,
+        // 顶部胶囊栏与内容列同宽居中：宽屏上限 contentMaxWidth（两侧同样留 screenHorizontal 边距）
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(Dimens.iconSize),
-                )
+            Box(
+                modifier = Modifier
+                    .widthIn(max = Dimens.contentMaxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = Dimens.screenHorizontal)
+                    .padding(top = Dimens.gapSm, bottom = Dimens.gapXs),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(Dimens.topBarHeight)
+                        .testTag(AppTestTags.SUBPAGE_TOP_BAR)
+                        .liquidGlass(MaterialTheme.shapes.large)
+                        .padding(horizontal = Dimens.gapXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(Dimens.iconSize),
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                }
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-            )
         }
         Column(modifier = Modifier.fillMaxSize()) {
             content(PaddingValues(0.dp))

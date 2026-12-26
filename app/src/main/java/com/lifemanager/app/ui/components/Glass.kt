@@ -1,5 +1,8 @@
 package com.lifemanager.app.ui.components
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -11,10 +14,12 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import com.lifemanager.app.ui.theme.Dimens
 import com.lifemanager.app.ui.theme.LocalGlassTokens
 
@@ -96,12 +101,35 @@ fun Modifier.frostedGlass(
 }
 
 /**
- * 全局背景：纯白 / 纯黑底 + 三团柔和灰阶光斑 + 斜向高光。
- * 光斑让半透明玻璃有层次感；只使用黑白灰，保持纯黑白主题。
- * 整个背景只画一次（drawWithCache 缓存全部渐变），不参与页面切换动画，切换时不重绘。
+ * 全局背景（只放在 LifeManagerApp 最外层 root 处一份，母界面 / 所有模块子界面 / 二级页面共用）：
+ * - 没有自定义背景（[background] == null）：保持原来的纯白 / 纯黑底 + 三团柔和灰阶光斑 + 斜向高光，
+ *   只在 drawWithCache 里缓存渐变，页面切换不重绘；
+ * - 有自定义背景图：整窗铺满、ContentScale.Crop 居中裁剪（旋转 / 改窗口尺寸只重新居中裁剪，不拉伸不变形），
+ *   图片之上叠一层跟随当前主题的遮罩 [GlassTokens.backgroundScrim]（白主题半透明白、黑主题半透明黑），
+ *   玻璃卡片、顶栏、底栏、弹窗都浮在这张图上；切换黑白主题只换遮罩，背景图不变。
  */
 @Composable
-fun AppBackground(modifier: Modifier = Modifier) {
+fun AppBackground(
+    modifier: Modifier = Modifier,
+    background: ImageBitmap? = null,
+) {
+    if (background != null) {
+        val scrim = LocalGlassTokens.current.backgroundScrim
+        Box(modifier = modifier.fillMaxSize()) {
+            Image(
+                bitmap = background,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrim),
+            )
+        }
+        return
+    }
     val tokens = LocalGlassTokens.current
     val baseColor = MaterialTheme.colorScheme.background
     Spacer(

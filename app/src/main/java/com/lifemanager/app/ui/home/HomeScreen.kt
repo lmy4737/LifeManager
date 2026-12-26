@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,9 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lifemanager.app.ui.components.AppTestTags
 import com.lifemanager.app.ui.components.TimeGreeting
 import com.lifemanager.app.ui.components.liquidGlass
 import com.lifemanager.app.ui.theme.Dimens
@@ -65,37 +68,45 @@ fun HomeScreen(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .padding(horizontal = Dimens.screenHorizontal)
-                .padding(bottom = Dimens.gapLg)
-                .fillMaxWidth()
-                .height(Dimens.bottomBarHeight)
-                .liquidGlass(MaterialTheme.shapes.large),
-            verticalAlignment = Alignment.CenterVertically,
+        // 底部导航栏：平板上与内容列同宽居中（最大宽度 contentMaxWidth），不再横向拉满；手机上保持原样
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            items.forEach { item ->
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable(role = Role.Button) { onOpen(item.id) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(Dimens.iconSize),
-                    )
-                    Spacer(Modifier.height(Dimens.gapXs))
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
+            Row(
+                modifier = Modifier
+                    .widthIn(max = Dimens.contentMaxWidth)
+                    .fillMaxWidth()
+                    .testTag(AppTestTags.HOME_BOTTOM_NAV)
+                    .padding(horizontal = Dimens.screenHorizontal)
+                    .padding(bottom = Dimens.gapLg)
+                    .height(Dimens.bottomBarHeight)
+                    .liquidGlass(MaterialTheme.shapes.large),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEach { item ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable(role = Role.Button) { onOpen(item.id) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(Dimens.iconSize),
+                        )
+                        Spacer(Modifier.height(Dimens.gapXs))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

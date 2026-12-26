@@ -18,13 +18,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import com.lifemanager.app.data.background.BackgroundRepository
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppBackground
 import com.lifemanager.app.ui.components.LocalGlassAlpha
@@ -81,6 +85,7 @@ private const val EXIT_SHIFT_FRACTION = 0.25f
 fun LifeManagerApp() {
     val context = LocalContext.current
     val repository = remember { SettingsRepository(context) }
+    val backgroundRepository = remember { BackgroundRepository.shared(context) }
     val scope = rememberCoroutineScope()
 
     val hiddenIds by repository.hiddenTabIds.collectAsState(initial = emptySet())
@@ -88,6 +93,18 @@ fun LifeManagerApp() {
     val glassOpacity by repository.glassOpacity.collectAsState(
         initial = SettingsRepository.DEFAULT_GLASS_OPACITY
     )
+    val backgroundState by backgroundRepository.state.collectAsState()
+
+    // 自定义背景只在 root 处按「文件 + 版本号」解码一次：页面切换（route 变化）不会触发重新解码；
+    // 没换背景时旋转屏幕（Manifest 声明了 configChanges）也沿用同一张已解码位图，只重新居中裁剪。
+    val backgroundBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        backgroundState.file?.absolutePath,
+        backgroundState.revision,
+    ) {
+        val file = backgroundState.file
+        value = if (file == null) null else backgroundRepository.decodeImage(file)?.asImageBitmap()
+    }
 
     var route by rememberSaveable { mutableStateOf(ROUTE_HOME) }
     var outgoingRoute by remember { mutableStateOf<String?>(null) }
@@ -117,7 +134,8 @@ fun LifeManagerApp() {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AppBackground()
+        // 母界面 / 所有子界面 / 二级页面共用这一张根背景（自定义图 + 主题遮罩，或默认灰阶光斑）
+        AppBackground(background = backgroundBitmap)
 
         CompositionLocalProvider(LocalGlassAlpha provides glassOpacity) {
             val current = route

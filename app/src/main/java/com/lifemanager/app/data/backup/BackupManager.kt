@@ -1,7 +1,10 @@
 package com.lifemanager.app.data.backup
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.util.Base64
+import com.lifemanager.app.data.background.BackgroundRepository
+import com.lifemanager.app.data.background.BackgroundSpec
 import com.lifemanager.app.data.docs.DocSnapshot
 import com.lifemanager.app.data.docs.DocsRepository
 import com.lifemanager.app.data.docs.isMdFileName
@@ -31,15 +34,18 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * 全局备份导出 / 导入（schemaVersion = 3）：
- * 一个 JSON 文件包含全部本地数据——设置、今日待办、文档仓库（正文 + 元数据）、
- * 健身（动作、图片字节 base64、计划、各天安排）、私密记录（每次的时长/刺激强度/是否射精 + 各阶段下数）。
+ * 全局备份导出 / 导入（schemaVersion = 4）：
+ * 一个 JSON 文件包含全部本地数据——设置、自定义背景（归一化后的背景图 base64，可为 null）、今日待办、
+ * 文档仓库（正文 + 元数据）、健身（动作、图片字节 base64、计划、各天安排）、
+ * 私密记录（每次的时长/刺激强度/是否射精 + 各阶段下数）。
  *
  * 导入语义 = 整机覆盖：先完整解析并校验备份文件（任何一处不合法都直接失败、不改动本机任何数据），
- * 校验通过后把设置与各模块数据都替换成备份里的内容，换机后数据与导出时一模一样。
+ * 校验通过后把设置、背景与各模块数据都替换成备份里的内容，换机后数据与导出时一模一样。
  * 兼容旧版备份：
- * - v1（只有 settings，没有 modules）：只恢复设置，不碰本机模块数据；
- * - v2（今日待办 + 文档 + 健身，没有 log）：恢复这三块与设置，不碰本机私密记录。
+ * - v1（只有 settings，没有 modules）：只恢复设置，不碰本机模块数据与自定义背景；
+ * - v2（今日待办 + 文档 + 健身，没有 log）：恢复这三块与设置，不碰本机私密记录与自定义背景；
+ * - v3（四模块，没有 background）：恢复四模块与设置，不碰本机自定义背景；
+ * - v4：四模块 + 设置 + 自定义背景（备份里 background 为 null 时导入后本机恢复默认背景）。
  */
 class BackupManager(
     private val settings: SettingsRepository,
@@ -47,24 +53,27 @@ class BackupManager(
     private val docs: DocsRepository,
     private val fitness: FitnessRepository,
     private val log: LogRepository,
+    private val background: BackgroundRepository,
 ) {
 
-    /** App 内使用：设置用独立实例，四个模块复用进程内共享仓库 */
+    /** App 内使用：设置用独立实例，四个模块与背景复用进程内共享仓库 */
     constructor(context: Context) : this(
         SettingsRepository(context),
         TodayRepository.shared(context),
         DocsRepository.shared(context),
         FitnessRepository.shared(context),
         LogRepository.shared(context),
+        BackgroundRepository.shared(context),
     )
 
-    /** 导出完整备份 JSON（schemaVersion = 3） */
+    /** 导出完整备份 JSON（schemaVersion = 4） */
     suspend fun buildBackupJson(): String {
         val root = JSONObject()
         root.put("app", SettingsRepository.APP_TAG)
         root.put("schemaVersion", SCHEMA_VERSION)
         root.put("exportedAt", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
         root.put("settings", settings.snapshotSettings())
+        root.put("background", backgroundToJson(background.readImageBytes()))
 
         val modules = JSONObject()
         modules.put("today", todayToJson(today.exportAll()))
@@ -86,6 +95,10 @@ class BackupManager(
             return false
         }
         return try {
+            // v4 才恢复背景（备份里 background 为 null 时清掉本机自定义背景）；旧版本备份保留本机自定义背景
+            if (parsed.restoreBackground) {
+                if (!background.replaceFromBackup(parsed.backgroundBytes)) return false
+            }
             settings.applySettings(parsed.settings)
             parsed.todayTasks?.let { today.replaceAll(it) }
             parsed.docs?.let { docs.replaceAll(it) }
@@ -98,6 +111,15 @@ class BackupManager(
     }
 
     // ===== 序列化 =====
+
+    /** 背景图序列化：没有自定义背景时写 JSON null；有则写归一化 JPEG 的 base64 */
+    private fun backgroundToJson(bytes: ByteArray?): Any {
+        if (bytes == null || bytes.isEmpty()) return JSONObject.NULL
+        return JSONObject().apply {
+            put("format", "jpeg")
+            put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+        }
+    }
 
     private fun todayToJson(tasks: List<TodoTask>): JSONObject {
         val array = JSONArray()
@@ -220,6 +242,10 @@ class BackupManager(
         val docs: List<DocSnapshot>?,
         val fitness: FitnessSnapshot?,
         val log: LogSnapshot?,
+        /** v4 备份里的背景图字节；null 表示备份里没有自定义背景 */
+        val backgroundBytes: ByteArray?,
+        /** 只有 v4 才替换本机背景；v1/v2/v3 保留本机自定义背景 */
+        val restoreBackground: Boolean,
     )
 
     private fun parse(json: String): ParsedBackup {
@@ -229,14 +255,57 @@ class BackupManager(
         require(version in 1..SCHEMA_VERSION) { "不支持的备份版本" }
         val settings = root.optJSONObject("settings") ?: throw IllegalArgumentException("缺少 settings")
         if (version == 1) {
-            return ParsedBackup(settings, todayTasks = null, docs = null, fitness = null, log = null)
+            return ParsedBackup(
+                settings = settings,
+                todayTasks = null,
+                docs = null,
+                fitness = null,
+                log = null,
+                backgroundBytes = null,
+                restoreBackground = false,
+            )
         }
         val modules = root.optJSONObject("modules") ?: throw IllegalArgumentException("缺少 modules")
         val todayTasks = parseToday(modules.getJSONObject("today"))
         val docs = parseDocs(modules.getJSONObject("docs"))
         val fitness = parseFitness(modules.getJSONObject("fitness"))
         val log = if (version >= 3) parseLog(modules.getJSONObject("log")) else null
-        return ParsedBackup(settings, todayTasks, docs, fitness, log)
+        val backgroundBytes = if (version >= 4) parseBackground(root.opt("background")) else null
+        return ParsedBackup(
+            settings = settings,
+            todayTasks = todayTasks,
+            docs = docs,
+            fitness = fitness,
+            log = log,
+            backgroundBytes = backgroundBytes,
+            restoreBackground = version >= 4,
+        )
+    }
+
+    /**
+     * 解析并完整校验 v4 备份里的自定义背景（不改本机）：
+     * background 为 null / 缺失 → 没有自定义背景；否则必须是带 data 的对象，base64 可解码、
+     * 是完整 JPEG（SOI + EOI）、尺寸不超归一化上限且 BitmapFactory 能完整解码，否则整份备份拒绝。
+     */
+    private fun parseBackground(raw: Any?): ByteArray? {
+        if (raw == null || raw == JSONObject.NULL) return null
+        val obj = raw as? JSONObject ?: throw IllegalArgumentException("背景图字段非法")
+        val data = obj.getString("data")
+        require(data.isNotBlank()) { "背景图数据为空" }
+        val bytes = try {
+            Base64.decode(data, Base64.DEFAULT)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("背景图 base64 非法")
+        }
+        require(BackgroundSpec.isCompleteJpeg(bytes)) { "背景图不是完整的 JPEG 或超出大小上限" }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "背景图无法解码" }
+        require(BackgroundSpec.isWithinNormalizedCaps(bounds.outWidth, bounds.outHeight)) { "背景图尺寸超出上限" }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        require(decoded != null) { "背景图已损坏" }
+        decoded.recycle()
+        return bytes
     }
 
     /** 解析私密记录：完整校验 id 唯一性、刺激强度 / 结束方式枚举、每条记录与阶段明细的一致性（不改本机） */
@@ -483,6 +552,6 @@ class BackupManager(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
     }
 }

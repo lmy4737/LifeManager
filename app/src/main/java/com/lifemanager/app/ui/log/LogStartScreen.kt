@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.lifemanager.app.ui.components.AppButton
+import com.lifemanager.app.ui.components.ContentWidthContainer
 import com.lifemanager.app.ui.components.GlassDialog
 import com.lifemanager.app.ui.components.SubPageScaffold
 import com.lifemanager.app.ui.components.liquidGlass
@@ -41,11 +41,8 @@ internal fun LogStartPage(
     var showStartDialog by rememberSaveable { mutableStateOf(false) }
 
     SubPageScaffold(title = "记录", onBack = onBack, modifier = modifier) { inner ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(inner),
-        ) {
+        // 平板上与其它页面的内容列同宽居中（ContentWidthContainer），手机保持全宽
+        ContentWidthContainer(modifier = Modifier.padding(inner)) {
             LogSmallButton(
                 text = "自慰记录",
                 onClick = onOpenRecords,

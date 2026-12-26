@@ -3,25 +3,38 @@ package com.lifemanager.app.ui.settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.lifemanager.app.data.background.BackgroundImportResult
+import com.lifemanager.app.data.background.BackgroundRepository
+import com.lifemanager.app.data.background.currentWindowSize
 import com.lifemanager.app.data.backup.BackupManager
 import com.lifemanager.app.data.settings.SettingsRepository
+import com.lifemanager.app.ui.components.AppBackground
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.BulletItem
 import com.lifemanager.app.ui.components.Footnote
@@ -34,6 +47,8 @@ import com.lifemanager.app.ui.components.SectionCard
 import com.lifemanager.app.ui.components.SliderRow
 import com.lifemanager.app.ui.components.SubPageScaffold
 import com.lifemanager.app.ui.components.ToggleRow
+import com.lifemanager.app.ui.theme.Dimens
+import com.lifemanager.app.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -76,6 +91,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val backupManager = remember { BackupManager(context) }
+    val backgroundRepository = remember { BackgroundRepository.shared(context) }
 
     // 读进来的备份 JSON 先放这里，等用户在液态玻璃确认框里点「确认导入」再真正覆盖本机数据
     var pendingImport by remember { mutableStateOf<String?>(null) }
@@ -85,8 +101,47 @@ fun SettingsScreen(
     val glassOpacity by repository.glassOpacity.collectAsState(
         initial = SettingsRepository.DEFAULT_GLASS_OPACITY
     )
+    val backgroundState by backgroundRepository.state.collectAsState()
+
+    // 预览只在背景变化（导入/恢复默认/备份还原）时解码一次
+    val backgroundPreview by produceState<ImageBitmap?>(
+        initialValue = null,
+        backgroundState.file?.absolutePath,
+        backgroundState.revision,
+    ) {
+        val file = backgroundState.file
+        value = if (file == null) null else backgroundRepository.decodeImage(file)?.asImageBitmap()
+    }
+
+    var backgroundBusy by remember { mutableStateOf(false) }
+    var backgroundMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var backgroundMessageIsError by remember { mutableStateOf(false) }
 
     var showLicenseDialog by rememberSaveable { mutableStateOf(false) }
+
+    // 背景选图：系统 OpenDocument("image/*")，不申请存储权限；uri 只在临时授权有效期内读取并复制进私有目录
+    val backgroundLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                backgroundBusy = true
+                backgroundMessage = null
+                val result = backgroundRepository.importFromUri(uri, currentWindowSize(context))
+                backgroundBusy = false
+                when (result) {
+                    is BackgroundImportResult.Success -> {
+                        backgroundMessage = "已更换背景（${result.width}×${result.height}）"
+                        backgroundMessageIsError = false
+                    }
+                    is BackgroundImportResult.Failure -> {
+                        backgroundMessage = result.message
+                        backgroundMessageIsError = true
+                    }
+                }
+            }
+        }
+    }
 
     // 滑杆拖动时只改本地状态（实时预览、零磁盘写入），松手后才落盘，避免拖一下写几十次 DataStore 造成掉帧
     var glassValue by remember { mutableStateOf(glassOpacity) }
@@ -173,7 +228,82 @@ fun SettingsScreen(
             }
             Footnote("关闭 = 纯白主题；打开 = 纯黑主题。")
 
-            // 3. 液态玻璃
+            // 3. 背景（独立于主题：换背景只换背景图，不改变 theme_mode 与任何主题配色）
+            SectionCard(title = "背景") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(Dimens.backgroundPreviewHeight)
+                        .clip(MaterialTheme.shapes.medium),
+                ) {
+                    if (backgroundPreview != null) {
+                        Image(
+                            bitmap = backgroundPreview!!,
+                            contentDescription = "当前背景预览",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        // 预览里也叠上当前主题的遮罩，看到的就是母界面/子界面的实际底色
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(LocalGlassTokens.current.backgroundScrim),
+                        )
+                    } else {
+                        AppBackground(modifier = Modifier.fillMaxSize())
+                    }
+                }
+                Text(
+                    text = if (backgroundState.hasCustomBackground) {
+                        "当前：自定义背景（已按屏幕比例居中裁剪并压缩保存）"
+                    } else {
+                        "当前：默认背景（纯黑白灰光斑）"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AppButton(
+                    text = if (backgroundState.hasCustomBackground) "更换图片" else "选择图片",
+                    enabled = !backgroundBusy,
+                    onClick = { backgroundLauncher.launch(arrayOf("image/*")) },
+                )
+                if (backgroundState.hasCustomBackground) {
+                    AppButton(
+                        text = "恢复默认背景",
+                        enabled = !backgroundBusy,
+                        onClick = {
+                            scope.launch {
+                                backgroundBusy = true
+                                backgroundRepository.clear()
+                                backgroundBusy = false
+                                backgroundMessage = "已恢复默认背景"
+                                backgroundMessageIsError = false
+                            }
+                        },
+                    )
+                }
+                if (backgroundBusy) {
+                    Text(
+                        text = "正在处理图片…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                backgroundMessage?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (backgroundMessageIsError) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+            Footnote("换背景只换背景图，不改变主题和其他设置；切换黑白主题时背景图不变，只换遮罩。图片按当前屏幕比例居中裁剪并压缩保存在本机私有目录，不申请存储权限、不联网。比例偏差超过 35% 或短边低于当前屏幕短边一半时会提示重新选择。")
+
+            // 4. 液态玻璃
             SectionCard(title = "液态玻璃") {
                 SliderRow(
                     label = "玻璃不透明度",
@@ -192,7 +322,7 @@ fun SettingsScreen(
             }
             Footnote("卡片、按钮、底栏、顶栏都是圆角液态玻璃。数值越低越通透（背景更明显），越高越接近实心。")
 
-            // 4. 时间格式
+            // 5. 时间格式
             SectionCard(title = "时间格式") {
                 ToggleRow(
                     label = "24 小时制",
@@ -204,7 +334,7 @@ fun SettingsScreen(
             }
             Footnote("打开：15点；关闭：下午3点。母界面的问候语会跟着这个格式显示。")
 
-            // 5. 备份与恢复
+            // 6. 备份与恢复
             SectionCard(title = "备份与恢复") {
                 AppButton(
                     text = "导出备份",
@@ -222,9 +352,9 @@ fun SettingsScreen(
                     onClick = onOpenTutorial,
                 )
             }
-            Footnote("备份是一个 .json 文件，包含设置、今日待办、文档、健身记录（含动作图片）、私密记录（含各阶段下数）：换手机、重装 App 后导入即可原样恢复。导入会覆盖本机现有数据；不会操作就点上面的教程。")
+            Footnote("备份是一个 .json 文件，包含设置、自定义背景、今日待办、文档、健身记录（含动作图片）、私密记录（含各阶段下数）：换手机、重装 App 后导入即可原样恢复。导入会覆盖本机现有数据；不会操作就点上面的教程。")
 
-            // 6. 关于
+            // 7. 关于
             SectionCard(title = "关于") {
                 BulletItem("版本：$versionName")
                 BulletItem("开源许可：MIT License")
@@ -236,16 +366,19 @@ fun SettingsScreen(
     }
 
     if (showLicenseDialog) {
-        AlertDialog(
-            onDismissRequest = { showLicenseDialog = false },
-            shape = MaterialTheme.shapes.large,
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("开源许可") },
-            text = { Text(text = LICENSE_TEXT, style = MaterialTheme.typography.bodySmall) },
-            confirmButton = {
-                TextButton(onClick = { showLicenseDialog = false }) { Text("关闭") }
-            },
-        )
+        GlassDialog(onDismissRequest = { showLicenseDialog = false }) {
+            Text(
+                text = "开源许可",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = LICENSE_TEXT,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            AppButton(text = "关闭", onClick = { showLicenseDialog = false })
+        }
     }
 
     // 导入前的液态玻璃确认框：明确告知会覆盖本机全部数据，确认后才执行导入
@@ -258,7 +391,7 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = "导入会用备份里的内容覆盖本机当前全部数据：设置、今日待办、文档、健身记录（含动作图片）、私密记录（含各阶段下数），本机原来的数据会被清掉且无法撤销。确定要导入吗？",
+                text = "导入会用备份里的内容覆盖本机当前全部数据：设置、自定义背景、今日待办、文档、健身记录（含动作图片）、私密记录（含各阶段下数），本机原来的数据会被清掉且无法撤销。确定要导入吗？",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )

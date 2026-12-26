@@ -27,6 +27,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lifemanager.app.data.docs.DOC_EXT
 import com.lifemanager.app.data.docs.DocsRepository
 import com.lifemanager.app.ui.components.AppButton
+import com.lifemanager.app.ui.components.ContentWidthContainer
 import com.lifemanager.app.ui.components.EmptyState
 import com.lifemanager.app.ui.components.Footnote
 import com.lifemanager.app.ui.components.PageContainer
@@ -135,46 +136,48 @@ internal fun DocsEditPage(
     }
 
     SubPageScaffold(title = "编辑：$docId", onBack = requestLeave, modifier = modifier) { inner ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(inner)
-                .padding(horizontal = Dimens.screenHorizontal, vertical = Dimens.screenVertical),
-            verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
-        ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
+        // 平板上与其它页面的内容列同宽居中，手机保持全宽
+        ContentWidthContainer(modifier = Modifier.padding(inner)) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                enabled = original != null,
-                textStyle = MaterialTheme.typography.bodyLarge,
-                shape = MaterialTheme.shapes.medium,
-                placeholder = {
-                    Text(
-                        text = "在这里写 Markdown 原文……",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                },
-                colors = docsFieldColors(),
-            )
-            AppButton(
-                text = if (saving) "保存中…" else "保存",
-                enabled = !saving && original != null,
-                onClick = {
-                    if (!saving && original != null) {
-                        saving = true
-                        scope.launch {
-                            runCatching { repository.save(docId, draft) }
-                                .onSuccess { onSaved() }
-                                .onFailure { saving = false }
+                    .fillMaxSize()
+                    .padding(horizontal = Dimens.screenHorizontal, vertical = Dimens.screenVertical),
+                verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    enabled = original != null,
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    shape = MaterialTheme.shapes.medium,
+                    placeholder = {
+                        Text(
+                            text = "在这里写 Markdown 原文……",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    },
+                    colors = docsFieldColors(),
+                )
+                AppButton(
+                    text = if (saving) "保存中…" else "保存",
+                    enabled = !saving && original != null,
+                    onClick = {
+                        if (!saving && original != null) {
+                            saving = true
+                            scope.launch {
+                                runCatching { repository.save(docId, draft) }
+                                    .onSuccess { onSaved() }
+                                    .onFailure { saving = false }
+                            }
                         }
-                    }
-                },
-            )
-            Footnote("点「保存」写回文档并回到阅读页查看渲染效果；未保存就离开时会先确认是否放弃修改。")
+                    },
+                )
+                Footnote("点「保存」写回文档并回到阅读页查看渲染效果；未保存就离开时会先确认是否放弃修改。")
+            }
         }
     }
 
