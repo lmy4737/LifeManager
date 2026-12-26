@@ -30,10 +30,12 @@ import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.ContentWidthContainer
 import com.lifemanager.app.ui.components.EmptyState
 import com.lifemanager.app.ui.components.Footnote
+import com.lifemanager.app.ui.components.LocalCustomBackgroundLuma
 import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
 import com.lifemanager.app.ui.components.SectionCard
 import com.lifemanager.app.ui.components.SubPageScaffold
+import com.lifemanager.app.ui.components.glassBackdropIfCustomBackground
 import com.lifemanager.app.ui.theme.Dimens
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
@@ -135,6 +137,7 @@ internal fun DocsEditPage(
         if (dirty) showDiscardDialog = true else onBack()
     }
 
+    val onCustomBackground = LocalCustomBackgroundLuma.current != null
     SubPageScaffold(title = "编辑：$docId", onBack = requestLeave, modifier = modifier) { inner ->
         // 平板上与其它页面的内容列同宽居中，手机保持全宽
         ContentWidthContainer(modifier = Modifier.padding(inner)) {
@@ -149,7 +152,8 @@ internal fun DocsEditPage(
                     onValueChange = { draft = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .glassBackdropIfCustomBackground(MaterialTheme.shapes.medium),
                     enabled = original != null,
                     textStyle = MaterialTheme.typography.bodyLarge,
                     shape = MaterialTheme.shapes.medium,
@@ -157,7 +161,11 @@ internal fun DocsEditPage(
                         Text(
                             text = "在这里写 Markdown 原文……",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.outline,
+                            color = if (onCustomBackground) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            },
                         )
                     },
                     colors = docsFieldColors(),

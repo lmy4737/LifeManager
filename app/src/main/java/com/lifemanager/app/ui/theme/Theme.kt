@@ -79,8 +79,10 @@ data class GlassTokens(
     val sheen: Color,
     /** 玻璃表面左上角的液态高光 */
     val glassSheen: Color,
-    /** 自定义背景图之上的主题遮罩：白主题盖半透明白、黑主题盖半透明黑（alpha 约 0.65），保证任意照片上文字与玻璃清晰 */
+    /** 自定义背景图之上的主题遮罩色（白主题纯白、黑主题纯黑）；实际 alpha 由 BackgroundTone.scrimAlpha 按壁纸亮度自适应计算，只在 0.025~0.15 之间，避免把壁纸盖出雾感 */
     val backgroundScrim: Color,
+    /** 当前是否为黑色主题（供背景遮罩 / 玻璃可读性下限判断明暗，避免再从颜色反推） */
+    val isDark: Boolean,
 )
 
 private val LightGlassTokens = GlassTokens(
@@ -92,7 +94,8 @@ private val LightGlassTokens = GlassTokens(
     ambientC = Color(0xFFCBCBCB),
     sheen = Color(0x14FFFFFF),
     glassSheen = Color(0x40FFFFFF),
-    backgroundScrim = Color(0xA6FFFFFF),
+    backgroundScrim = Color(0xFFFFFFFF),
+    isDark = false,
 )
 
 private val DarkGlassTokens = GlassTokens(
@@ -104,7 +107,8 @@ private val DarkGlassTokens = GlassTokens(
     ambientC = Color(0xFF2B2B2B),
     sheen = Color(0x14FFFFFF),
     glassSheen = Color(0x26FFFFFF),
-    backgroundScrim = Color(0xA6000000),
+    backgroundScrim = Color(0xFF000000),
+    isDark = true,
 )
 
 val LocalGlassTokens = staticCompositionLocalOf { LightGlassTokens }

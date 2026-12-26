@@ -50,10 +50,12 @@ import com.lifemanager.app.data.docs.validateDocName
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.EmptyState
 import com.lifemanager.app.ui.components.Footnote
+import com.lifemanager.app.ui.components.LocalCustomBackgroundLuma
 import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
 import com.lifemanager.app.ui.components.SectionCard
 import com.lifemanager.app.ui.components.SubPageScaffold
+import com.lifemanager.app.ui.components.glassBackdropIfCustomBackground
 import com.lifemanager.app.ui.theme.Dimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -228,10 +230,19 @@ private fun DocsListPage(
                 subtitle = "本地 Markdown 仓库：只支持导入 .md 文件，随时阅读和编辑。",
             )
 
+            val onCustomBackground = LocalCustomBackgroundLuma.current != null
+            val iconTint = if (onCustomBackground) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.outline
+            }
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                modifier = Modifier.fillMaxWidth(),
+                // 自定义背景下搜索框直接放在壁纸上，背后垫一层液态玻璃保证输入文字可读
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassBackdropIfCustomBackground(MaterialTheme.shapes.medium),
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge,
                 shape = MaterialTheme.shapes.medium,
@@ -240,7 +251,7 @@ private fun DocsListPage(
                     Icon(
                         imageVector = Icons.Filled.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.outline,
+                        tint = iconTint,
                         modifier = Modifier.size(Dimens.iconSize),
                     )
                 },
@@ -250,7 +261,7 @@ private fun DocsListPage(
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = "清空搜索",
-                                tint = MaterialTheme.colorScheme.outline,
+                                tint = iconTint,
                                 modifier = Modifier.size(Dimens.iconSize),
                             )
                         }
@@ -474,13 +485,25 @@ internal fun docsFieldColors() = OutlinedTextFieldDefaults.colors(
     cursorColor = MaterialTheme.colorScheme.primary,
     errorCursorColor = MaterialTheme.colorScheme.error,
     focusedBorderColor = MaterialTheme.colorScheme.primary,
-    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+    unfocusedBorderColor = if (LocalCustomBackgroundLuma.current != null) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.outline
+    },
     errorBorderColor = MaterialTheme.colorScheme.error,
     focusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
     unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
     errorLabelColor = MaterialTheme.colorScheme.error,
-    focusedPlaceholderColor = MaterialTheme.colorScheme.outline,
-    unfocusedPlaceholderColor = MaterialTheme.colorScheme.outline,
+    focusedPlaceholderColor = if (LocalCustomBackgroundLuma.current != null) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.outline
+    },
+    unfocusedPlaceholderColor = if (LocalCustomBackgroundLuma.current != null) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.outline
+    },
     focusedContainerColor = Color.Transparent,
     unfocusedContainerColor = Color.Transparent,
     disabledContainerColor = Color.Transparent,

@@ -24,14 +24,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import com.lifemanager.app.data.background.BackgroundRepository
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppBackground
+import com.lifemanager.app.ui.components.BackgroundVisual
+import com.lifemanager.app.ui.components.LocalCustomBackgroundLuma
 import com.lifemanager.app.ui.components.LocalGlassAlpha
+import com.lifemanager.app.ui.components.loadBackgroundVisual
 import com.lifemanager.app.ui.docs.DocsScreen
 import com.lifemanager.app.ui.fitness.FitnessScreen
 import com.lifemanager.app.ui.home.HomeNavItem
@@ -95,15 +96,16 @@ fun LifeManagerApp() {
     )
     val backgroundState by backgroundRepository.state.collectAsState()
 
-    // 自定义背景只在 root 处按「文件 + 版本号」解码一次：页面切换（route 变化）不会触发重新解码；
-    // 没换背景时旋转屏幕（Manifest 声明了 configChanges）也沿用同一张已解码位图，只重新居中裁剪。
-    val backgroundBitmap by produceState<ImageBitmap?>(
+    // 自定义背景只在 root 处按「文件 + 版本号」解码一次（后台线程），同时算一次平均亮度用于遮罩/玻璃自适应：
+    // 页面切换（route 变化）不会触发重新解码；没换背景时旋转屏幕（Manifest 声明了 configChanges）也沿用同一张已解码位图，
+    // 只重新居中裁剪。
+    val backgroundVisual by produceState<BackgroundVisual?>(
         initialValue = null,
         backgroundState.file?.absolutePath,
         backgroundState.revision,
     ) {
         val file = backgroundState.file
-        value = if (file == null) null else backgroundRepository.decodeImage(file)?.asImageBitmap()
+        value = if (file == null) null else loadBackgroundVisual(backgroundRepository, file)
     }
 
     var route by rememberSaveable { mutableStateOf(ROUTE_HOME) }
@@ -134,10 +136,16 @@ fun LifeManagerApp() {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 母界面 / 所有子界面 / 二级页面共用这一张根背景（自定义图 + 主题遮罩，或默认灰阶光斑）
-        AppBackground(background = backgroundBitmap)
+        // 母界面 / 所有子界面 / 二级页面共用这一张根背景（自定义图 + 自适应主题遮罩，或默认灰阶光斑）
+        AppBackground(
+            background = backgroundVisual?.bitmap,
+            toneLuma = backgroundVisual?.toneLuma,
+        )
 
-        CompositionLocalProvider(LocalGlassAlpha provides glassOpacity) {
+        CompositionLocalProvider(
+            LocalGlassAlpha provides glassOpacity,
+            LocalCustomBackgroundLuma provides backgroundVisual?.toneLuma,
+        ) {
             val current = route
             val outgoing = outgoingRoute
 

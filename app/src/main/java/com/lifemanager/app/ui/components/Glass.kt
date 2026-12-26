@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -20,6 +21,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import com.lifemanager.app.data.background.BackgroundTone
 import com.lifemanager.app.ui.theme.Dimens
 import com.lifemanager.app.ui.theme.LocalGlassTokens
 
@@ -36,6 +39,41 @@ import com.lifemanager.app.ui.theme.LocalGlassTokens
 val LocalGlassAlpha = compositionLocalOf { 0.55f }
 
 /**
+ * 当前自定义背景图的平均亮度（0..1）；null 表示正在用默认灰阶光斑背景。
+ * 非 null 时：玻璃按「壁纸明暗 vs 主题明暗」自动抬到可读性下限（见 BackgroundTone.glassFloorAlpha），
+ * 直接放在背景上的文字/输入框也会自动垫一块轻玻璃底板；默认背景下两者都不生效，保持原样。
+ */
+val LocalCustomBackgroundLuma = compositionLocalOf<Float?> { null }
+
+/** 当前内容是否已经在一块玻璃表面上（SectionCard / GlassDialog）；已是玻璃面时不再重复垫文字底板 */
+val LocalInsideGlassCard = compositionLocalOf { false }
+
+/**
+ * 直接放在自定义背景图上的文字底板：仅在自定义背景且不在玻璃卡片内时套一层液态玻璃 + 内边距；
+ * 默认背景 / 已在玻璃卡片内时原样返回，不改动原布局。
+ */
+@Composable
+fun Modifier.glassPlateIfCustomBackground(
+    shape: Shape,
+    horizontalPadding: Dp,
+    verticalPadding: Dp,
+): Modifier {
+    val active = LocalCustomBackgroundLuma.current != null && !LocalInsideGlassCard.current
+    return if (active) {
+        this.liquidGlass(shape).padding(horizontal = horizontalPadding, vertical = verticalPadding)
+    } else {
+        this
+    }
+}
+
+/** 直接放在自定义背景图上的输入框底板：仅在自定义背景且不在玻璃卡片内时在背后画一层液态玻璃（不加内边距） */
+@Composable
+fun Modifier.glassBackdropIfCustomBackground(shape: Shape): Modifier {
+    val active = LocalCustomBackgroundLuma.current != null && !LocalInsideGlassCard.current
+    return if (active) this.liquidGlass(shape) else this
+}
+
+/**
  * 液态玻璃表面：半透明渐变填充 + 渐变高光描边。
  * 用于「浮在背景上」的一级表面：卡片、顶栏、底部导航栏。
  */
@@ -45,7 +83,12 @@ fun Modifier.liquidGlass(
     alphaScale: Float = 1f,
 ): Modifier {
     val tokens = LocalGlassTokens.current
-    val alpha = (LocalGlassAlpha.current * alphaScale).coerceIn(0f, 1f)
+    val requested = LocalGlassAlpha.current
+    val floor = LocalCustomBackgroundLuma.current?.let {
+        BackgroundTone.glassFloorAlpha(it, tokens.isDark)
+    } ?: 0f
+    // 自定义背景与主题明暗冲突时自动抬到可读性下限；否则完全按滑杆
+    val alpha = (maxOf(requested, floor).coerceIn(0f, 1f) * alphaScale).coerceIn(0f, 1f)
     return this
         .clip(shape)
         .drawWithCache {
@@ -80,7 +123,11 @@ fun Modifier.frostedGlass(
     alphaScale: Float = 1.4f,
 ): Modifier {
     val tokens = LocalGlassTokens.current
-    val alpha = (LocalGlassAlpha.current * alphaScale).coerceIn(0f, 1f)
+    val requested = LocalGlassAlpha.current
+    val floor = LocalCustomBackgroundLuma.current?.let {
+        BackgroundTone.glassFloorAlpha(it, tokens.isDark)
+    } ?: 0f
+    val alpha = maxOf((requested * alphaScale).coerceIn(0f, 1f), floor).coerceIn(0f, 1f)
     return this
         .clip(shape)
         .drawWithCache {
@@ -104,17 +151,26 @@ fun Modifier.frostedGlass(
  * 全局背景（只放在 LifeManagerApp 最外层 root 处一份，母界面 / 所有模块子界面 / 二级页面共用）：
  * - 没有自定义背景（[background] == null）：保持原来的纯白 / 纯黑底 + 三团柔和灰阶光斑 + 斜向高光，
  *   只在 drawWithCache 里缓存渐变，页面切换不重绘；
- * - 有自定义背景图：整窗铺满、ContentScale.Crop 居中裁剪（旋转 / 改窗口尺寸只重新居中裁剪，不拉伸不变形），
- *   图片之上叠一层跟随当前主题的遮罩 [GlassTokens.backgroundScrim]（白主题半透明白、黑主题半透明黑），
- *   玻璃卡片、顶栏、底栏、弹窗都浮在这张图上；切换黑白主题只换遮罩，背景图不变。
+ * - 有自定义背景图：整窗铺满、ContentScale.Crop 居中裁剪（旋转 / 改窗口尺寸只重新居中裁剪，不拉伸不变形）；
+ *   图片之上叠一层跟随当前主题的遮罩 [GlassTokens.backgroundScrim]，但 alpha 由 [BackgroundTone.scrimAlpha]
+ *   按壁纸平均亮度 [toneLuma] 自适应计算（约 0.025~0.15，不再固定 0.65）：壁纸与主题明暗相反时几乎不盖，
+ *   保留壁纸原色和通透感；壁纸与主题同向时只加一点同色调空气感。可读性交给玻璃底板与可读性下限。
+ *   切换黑白主题只换遮罩色与玻璃底色，背景图不变。
  */
 @Composable
 fun AppBackground(
     modifier: Modifier = Modifier,
     background: ImageBitmap? = null,
+    toneLuma: Float? = null,
 ) {
     if (background != null) {
-        val scrim = LocalGlassTokens.current.backgroundScrim
+        val tokens = LocalGlassTokens.current
+        val scrim = tokens.backgroundScrim.copy(
+            alpha = BackgroundTone.scrimAlpha(
+                toneLuma ?: BackgroundTone.DEFAULT_MEAN_LUMA,
+                darkTheme = tokens.isDark,
+            ),
+        )
         Box(modifier = modifier.fillMaxSize()) {
             Image(
                 bitmap = background,

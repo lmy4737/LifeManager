@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +40,7 @@ import com.lifemanager.app.ui.components.PageContainer
 import com.lifemanager.app.ui.components.PageHeader
 import com.lifemanager.app.ui.components.SubPageScaffold
 import com.lifemanager.app.ui.components.frostedGlass
+import com.lifemanager.app.ui.components.glassPlateIfCustomBackground
 import com.lifemanager.app.ui.components.liquidGlass
 import com.lifemanager.app.ui.theme.Dimens
 
@@ -110,12 +112,18 @@ internal fun LogRecordsPage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Dimens.gapSm),
                 ) {
-                    Text(
-                        text = "已选 ${selectedIds.size} / $LOG_COMPARE_MAX",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "已选 ${selectedIds.size} / $LOG_COMPARE_MAX",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.glassPlateIfCustomBackground(
+                                shape = MaterialTheme.shapes.medium,
+                                horizontalPadding = Dimens.gapMd,
+                                verticalPadding = Dimens.gapSm,
+                            ),
+                        )
+                    }
                     LogSmallButton(
                         text = "取消多选",
                         onClick = {

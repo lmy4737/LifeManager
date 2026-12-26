@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
@@ -77,8 +78,13 @@ fun GlassDialog(
                     .verticalScroll(rememberScrollState())
                     .padding(Dimens.cardPadding),
                 verticalArrangement = Arrangement.spacedBy(Dimens.gapMd),
-                content = content,
-            )
+            ) {
+                // 弹窗本身就是一块玻璃：内容里的 Footnote/EmptyState 不再重复垫底板
+                val columnScope = this
+                CompositionLocalProvider(LocalInsideGlassCard provides true) {
+                    columnScope.content()
+                }
+            }
         }
     }
 }

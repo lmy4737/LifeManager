@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import com.lifemanager.app.ui.theme.Dimens
 import kotlinx.coroutines.delay
 import java.time.LocalTime
 
@@ -43,7 +44,12 @@ fun TimeGreeting(
         style = MaterialTheme.typography.titleLarge,
         color = MaterialTheme.colorScheme.primary,
         textAlign = textAlign,
-        modifier = modifier,
+        // 自定义背景下问候语直接浮在壁纸上，自动垫一块圆角玻璃保证可读；默认背景保持原样
+        modifier = modifier.glassPlateIfCustomBackground(
+            shape = MaterialTheme.shapes.large,
+            horizontalPadding = Dimens.gapXl,
+            verticalPadding = Dimens.gapLg,
+        ),
     )
 }
 

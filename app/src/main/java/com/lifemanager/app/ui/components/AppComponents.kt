@@ -34,6 +34,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -166,10 +167,17 @@ fun SubPageScaffold(
     }
 }
 
-/** 页面大标题 + 一句说明（占位页、空页面都用它） */
+/** 页面大标题 + 一句说明（占位页、空页面都用它）。自定义背景下自动垫一块轻玻璃，保证任意壁纸上可读。 */
 @Composable
 fun PageHeader(title: String, subtitle: String? = null) {
-    Column(verticalArrangement = Arrangement.spacedBy(Dimens.gapXs)) {
+    Column(
+        modifier = Modifier.glassPlateIfCustomBackground(
+            shape = MaterialTheme.shapes.large,
+            horizontalPadding = Dimens.cardPadding,
+            verticalPadding = Dimens.gapMd,
+        ),
+        verticalArrangement = Arrangement.spacedBy(Dimens.gapXs),
+    ) {
         Text(
             text = title,
             style = MaterialTheme.typography.headlineSmall,
@@ -207,7 +215,11 @@ fun SectionCard(
             )
             Spacer(Modifier.height(Dimens.gapXs))
         }
-        content()
+        val columnScope = this
+        // 卡片本身已是玻璃表面：内部脚注/空状态不再额外垫底板
+        CompositionLocalProvider(LocalInsideGlassCard provides true) {
+            columnScope.content()
+        }
     }
 }
 
@@ -222,13 +234,23 @@ fun BulletItem(text: String) {
     )
 }
 
-/** 页脚小字 / 说明文字 */
+/** 页脚小字 / 说明文字：自定义背景下若直接放在壁纸上会自动垫一块小玻璃；已在卡片里则只换成对比度更高的次级色 */
 @Composable
 fun Footnote(text: String) {
+    val onCustomBackground = LocalCustomBackgroundLuma.current != null
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.outline,
+        color = if (onCustomBackground) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.outline
+        },
+        modifier = Modifier.glassPlateIfCustomBackground(
+            shape = MaterialTheme.shapes.medium,
+            horizontalPadding = Dimens.gapMd,
+            verticalPadding = Dimens.gapSm,
+        ),
     )
 }
 
@@ -345,7 +367,7 @@ fun SliderRow(
     }
 }
 
-/** 空状态：列表没有数据时显示 */
+/** 空状态：列表没有数据时显示。自定义背景下若直接放在壁纸上会自动垫一块玻璃 */
 @Composable
 fun EmptyState(
     icon: ImageVector,
@@ -353,10 +375,25 @@ fun EmptyState(
     hint: String,
     modifier: Modifier = Modifier,
 ) {
+    val onCustomBackground = LocalCustomBackgroundLuma.current != null
+    val showPlate = onCustomBackground && !LocalInsideGlassCard.current
+    val contentColor = if (onCustomBackground) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = Dimens.gapXl),
+            .then(
+                if (showPlate) {
+                    Modifier
+                        .liquidGlass(MaterialTheme.shapes.large)
+                        .padding(Dimens.cardPadding)
+                } else {
+                    Modifier.padding(vertical = Dimens.gapXl)
+                }
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Dimens.gapSm),
     ) {
@@ -364,7 +401,7 @@ fun EmptyState(
             imageVector = icon,
             contentDescription = null,
             modifier = Modifier.size(Dimens.emptyIconSize),
-            tint = MaterialTheme.colorScheme.outline,
+            tint = contentColor,
         )
         Text(
             text = title,
@@ -374,7 +411,7 @@ fun EmptyState(
         Text(
             text = hint,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.outline,
+            color = contentColor,
         )
     }
 }

@@ -25,16 +25,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.lifemanager.app.data.background.BackgroundImportResult
 import com.lifemanager.app.data.background.BackgroundRepository
+import com.lifemanager.app.data.background.BackgroundTone
 import com.lifemanager.app.data.background.currentWindowSize
 import com.lifemanager.app.data.backup.BackupManager
 import com.lifemanager.app.data.settings.SettingsRepository
 import com.lifemanager.app.ui.components.AppBackground
+import com.lifemanager.app.ui.components.BackgroundVisual
+import com.lifemanager.app.ui.components.loadBackgroundVisual
 import com.lifemanager.app.ui.components.AppButton
 import com.lifemanager.app.ui.components.BulletItem
 import com.lifemanager.app.ui.components.Footnote
@@ -103,15 +104,16 @@ fun SettingsScreen(
     )
     val backgroundState by backgroundRepository.state.collectAsState()
 
-    // 预览只在背景变化（导入/恢复默认/备份还原）时解码一次
-    val backgroundPreview by produceState<ImageBitmap?>(
+    // 预览只在背景变化（导入/恢复默认/备份还原）时在后台解码并算一次亮度
+    val backgroundVisual by produceState<BackgroundVisual?>(
         initialValue = null,
         backgroundState.file?.absolutePath,
         backgroundState.revision,
     ) {
         val file = backgroundState.file
-        value = if (file == null) null else backgroundRepository.decodeImage(file)?.asImageBitmap()
+        value = if (file == null) null else loadBackgroundVisual(backgroundRepository, file)
     }
+    val backgroundPreview = backgroundVisual?.bitmap
 
     var backgroundBusy by remember { mutableStateOf(false) }
     var backgroundMessage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -237,17 +239,24 @@ fun SettingsScreen(
                         .clip(MaterialTheme.shapes.medium),
                 ) {
                     if (backgroundPreview != null) {
+                        val tokens = LocalGlassTokens.current
+                        val previewScrim = tokens.backgroundScrim.copy(
+                            alpha = BackgroundTone.scrimAlpha(
+                                backgroundVisual?.toneLuma ?: BackgroundTone.DEFAULT_MEAN_LUMA,
+                                darkTheme = tokens.isDark,
+                            ),
+                        )
                         Image(
-                            bitmap = backgroundPreview!!,
+                            bitmap = backgroundPreview,
                             contentDescription = "当前背景预览",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        // 预览里也叠上当前主题的遮罩，看到的就是母界面/子界面的实际底色
+                        // 预览里叠上与实际页面一致的自适应主题遮罩（壁纸与主题明暗相反时几乎不盖）
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(LocalGlassTokens.current.backgroundScrim),
+                                .background(previewScrim),
                         )
                     } else {
                         AppBackground(modifier = Modifier.fillMaxSize())
@@ -301,7 +310,7 @@ fun SettingsScreen(
                     )
                 }
             }
-            Footnote("换背景只换背景图，不改变主题和其他设置；切换黑白主题时背景图不变，只换遮罩。图片按当前屏幕比例居中裁剪并压缩保存在本机私有目录，不申请存储权限、不联网。比例偏差超过 35% 或短边低于当前屏幕短边一半时会提示重新选择。")
+            Footnote("换背景只换背景图，不改变主题和其他设置；切换黑白主题时背景图不变，只换遮罩。遮罩按壁纸明暗自动调整：壁纸与主题明暗相反时几乎不盖，保留原色和通透感；页头、脚注、问候语、输入框会自动垫一层轻玻璃，玻璃卡片在需要时也会自动加一点底色，保证任意照片上文字清晰。图片按当前屏幕比例居中裁剪并压缩保存在本机私有目录，不申请存储权限、不联网。比例偏差超过 35% 或短边低于当前屏幕短边一半时会提示重新选择。")
 
             // 4. 液态玻璃
             SectionCard(title = "液态玻璃") {
@@ -320,7 +329,7 @@ fun SettingsScreen(
                     },
                 )
             }
-            Footnote("卡片、按钮、底栏、顶栏都是圆角液态玻璃。数值越低越通透（背景更明显），越高越接近实心。")
+            Footnote("卡片、按钮、底栏、顶栏都是圆角液态玻璃。数值越低越通透（背景更明显），越高越接近实心。使用自定义背景且壁纸与主题明暗相反时，为保证文字清晰，玻璃底色会自动抬到可读下限（壁纸与主题明暗一致时完全按滑杆）。")
 
             // 5. 时间格式
             SectionCard(title = "时间格式") {
